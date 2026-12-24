@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/species_profile.gd" id="1_52h75"]
+
+[resource]
+script = ExtResource("1_52h75")
+species_id = "western_lowland_gorilla"
+display_name = "Western Lowland Gorilla"
+scientific_name = "Gorilla gorilla gorilla"
+alpha_codename = "Old Iron"
+sample_number = 9
+taxonomic_group = "Gorilla"
+rig_archetype = "rig_gorilla"
+audio_prefix = "western_lowland_gorilla"
+home_sector = 4
+mass_kg = 185.0
+base_hp = 480.0
+small_arms_damage_multiplier = 0.55
+move_speed = 5.4
+sprint_speed = 9.5
+melee_damage = 55.0
+can_ram_player = true
+ram_impulse = 18.0
+baseline_tactics = Array[String](["APPROACH_FRONT_DOOR", "CHARGE_AND_RAM", "SHIELD_WITH_SCRAP"])
+tier1_tactics = Array[String](["SILENT_THUNDER_APPROACH", "SMASH_FLOODLIGHTS", "UPROOT_PERIMETER"])
+tier2_tactics = Array[String](["SILENT_CRYO_RAID", "BAIT_WITH_LOOT"])
+stealable_specialties = Array[String](["metal_door_shield", "generator_flip", "cryo_smash"])
+greybox_color = Color(0.42, 0.36, 0.34, 1)
+greybox_scale = Vector3(1.35, 1.75, 1.25)

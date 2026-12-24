@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/species_profile.gd" id="1_755an"]
+
+[resource]
+script = ExtResource("1_755an")
+species_id = "bornean_orangutan"
+display_name = "Bornean Orangutan"
+scientific_name = "Pongo pygmaeus"
+alpha_codename = "The Red Watchman"
+sample_number = 3
+taxonomic_group = "Orangutan"
+rig_archetype = "rig_orangutan"
+audio_prefix = "bornean_orangutan"
+home_sector = 2
+canopy_capable = true
+mass_kg = 95.0
+base_hp = 180.0
+small_arms_damage_multiplier = 0.85
+move_speed = 4.5
+sprint_speed = 7.0
+melee_damage = 32.0
+baseline_tactics = Array[String](["CANOPY_BYPASS", "DISARM_AND_RELOCATE_TRAP", "APPROACH_FRONT_DOOR"])
+tier1_tactics = Array[String](["DROP_TRAP_ON_CAMP", "SMASH_FLOODLIGHTS"])
+tier2_tactics = Array[String](["SILENT_CRYO_RAID", "PIN_AND_FLANK"])
+stealable_specialties = Array[String](["bear_trap", "claymore", "tripwire"])
+greybox_color = Color(0.84, 0.34, 0.14, 1)
+greybox_scale = Vector3(0.95, 1.45, 0.85)

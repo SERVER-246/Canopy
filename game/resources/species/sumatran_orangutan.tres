@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/species_profile.gd" id="1_36klv"]
+
+[resource]
+script = ExtResource("1_36klv")
+species_id = "sumatran_orangutan"
+display_name = "Sumatran Orangutan"
+scientific_name = "Pongo abelii"
+alpha_codename = "Canopy Weaver"
+sample_number = 4
+taxonomic_group = "Orangutan"
+rig_archetype = "rig_orangutan"
+audio_prefix = "sumatran_orangutan"
+home_sector = 2
+canopy_capable = true
+mass_kg = 82.0
+base_hp = 160.0
+small_arms_damage_multiplier = 0.9
+move_speed = 5.0
+sprint_speed = 7.8
+melee_damage = 28.0
+baseline_tactics = Array[String](["CANOPY_BYPASS", "AERIAL_OBJECT_DROP", "SMASH_FLOODLIGHTS"])
+tier1_tactics = Array[String](["DROP_PROPANE_ON_ROOF", "STEAL_DROPPED_GEAR"])
+tier2_tactics = Array[String](["SILENT_CRYO_RAID", "DROP_TRAP_ON_CAMP"])
+stealable_specialties = Array[String](["propane_tank", "fuel_jerrycan", "road_flare"])
+greybox_color = Color(0.92, 0.48, 0.18, 1)
+greybox_scale = Vector3(0.88, 1.4, 0.8)

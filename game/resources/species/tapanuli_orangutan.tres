@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/species_profile.gd" id="1_hh6j8"]
+
+[resource]
+script = ExtResource("1_hh6j8")
+species_id = "tapanuli_orangutan"
+display_name = "Tapanuli Orangutan"
+scientific_name = "Pongo tapanuliensis"
+alpha_codename = "The Hermit"
+sample_number = 5
+taxonomic_group = "Orangutan"
+rig_archetype = "rig_orangutan"
+audio_prefix = "tapanuli_orangutan"
+home_sector = 4
+canopy_capable = true
+thermal_mud_mask_capable = true
+mass_kg = 88.0
+base_hp = 175.0
+small_arms_damage_multiplier = 0.85
+move_speed = 4.8
+sprint_speed = 7.5
+melee_damage = 30.0
+baseline_tactics = Array[String](["HIGH_GROUND_BOULDER", "CANOPY_BYPASS", "SMASH_FLOODLIGHTS"])
+tier1_tactics = Array[String](["MUD_THERMAL_MASK", "DROP_PROPANE_ON_ROOF"])
+tier2_tactics = Array[String](["SILENT_CRYO_RAID", "BAIT_WITH_LOOT"])
+stealable_specialties = Array[String](["flare_gun", "fuel_jerrycan", "trail_camera"])
+greybox_color = Color(0.76, 0.39, 0.2, 1)
+greybox_scale = Vector3(0.9, 1.42, 0.82)

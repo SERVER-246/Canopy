@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/species_profile.gd" id="1_2v1om"]
+
+[resource]
+script = ExtResource("1_2v1om")
+species_id = "white_cheeked_gibbon"
+display_name = "Northern White-Cheeked Gibbon"
+scientific_name = "Nomascus leucogenys"
+alpha_codename = "Flash"
+sample_number = 2
+taxonomic_group = "Lesser Ape"
+rig_archetype = "rig_lesser_ape"
+audio_prefix = "white_cheeked_gibbon"
+canopy_capable = true
+mass_kg = 9.0
+base_hp = 45.0
+move_speed = 8.5
+sprint_speed = 14.5
+melee_damage = 8.0
+baseline_tactics = Array[String](["CANOPY_DECOY_PAIR", "CANOPY_BYPASS"])
+tier1_tactics = Array[String](["MIMIC_AUDIO_LURE", "PIN_AND_FLANK"])
+tier2_tactics = Array[String](["SMASH_FLOODLIGHTS", "STEAL_DROPPED_GEAR"])
+stealable_specialties = Array[String](["acoustic_decoy", "walkie_talkie"])
+greybox_color = Color(0.28, 0.28, 0.33, 1)
+greybox_scale = Vector3(0.4, 0.8, 0.4)

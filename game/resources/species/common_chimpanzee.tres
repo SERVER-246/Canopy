@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/species_profile.gd" id="1_avre3"]
+
+[resource]
+script = ExtResource("1_avre3")
+species_id = "common_chimpanzee"
+display_name = "Common Chimpanzee"
+scientific_name = "Pan troglodytes"
+alpha_codename = "Scarface"
+sample_number = 7
+taxonomic_group = "Pan"
+rig_archetype = "rig_pan"
+audio_prefix = "common_chimpanzee"
+home_sector = 3
+canopy_capable = true
+mass_kg = 60.0
+base_hp = 120.0
+move_speed = 6.8
+sprint_speed = 10.8
+melee_damage = 26.0
+baseline_tactics = Array[String](["APPROACH_FRONT_DOOR", "PIN_AND_FLANK", "STEAL_DROPPED_GEAR"])
+tier1_tactics = Array[String](["CANOPY_BYPASS", "SILENT_CRYO_RAID", "SMASH_FLOODLIGHTS"])
+tier2_tactics = Array[String](["SPLIT_PIN_AND_RAID", "BAIT_WITH_LOOT"])
+stealable_specialties = Array[String](["bolt_rifle", "pump_shotgun", "carbine_smg", "frag_grenade", "flashbang", "stim_pack"])
+greybox_color = Color(0.38, 0.27, 0.2, 1)
+greybox_scale = Vector3(0.72, 1.2, 0.7)

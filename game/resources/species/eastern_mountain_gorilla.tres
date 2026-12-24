@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/species_profile.gd" id="1_8ynkc"]
+
+[resource]
+script = ExtResource("1_8ynkc")
+species_id = "eastern_mountain_gorilla"
+display_name = "Eastern Mountain Gorilla"
+scientific_name = "Gorilla beringei beringei"
+alpha_codename = "Titan of the Caldera"
+sample_number = 10
+taxonomic_group = "Gorilla"
+rig_archetype = "rig_gorilla"
+audio_prefix = "eastern_mountain_gorilla"
+home_sector = 5
+can_migrate_to_sector4 = false
+mass_kg = 225.0
+base_hp = 720.0
+small_arms_damage_multiplier = 0.35
+move_speed = 5.6
+sprint_speed = 10.2
+melee_damage = 70.0
+can_ram_player = true
+ram_impulse = 24.0
+baseline_tactics = Array[String](["CHARGE_AND_RAM", "FOG_COALITION_FLANK", "APPROACH_FRONT_DOOR"])
+tier1_tactics = Array[String](["BAIT_WITH_LOOT", "LEDGE_DROP_CRUSH", "SMASH_FLOODLIGHTS"])
+tier2_tactics = Array[String](["SILENT_THUNDER_APPROACH", "UPROOT_PERIMETER"])
+stealable_specialties = Array[String](["crate_bait", "contractor_bait"])
+greybox_color = Color(0.26, 0.25, 0.28, 1)
+greybox_scale = Vector3(1.5, 1.9, 1.4)

@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/species_profile.gd" id="1_k561t"]
+
+[resource]
+script = ExtResource("1_k561t")
+species_id = "western_chimpanzee"
+display_name = "Western Chimpanzee"
+scientific_name = "Pan troglodytes verus"
+alpha_codename = "The Spear-Maker"
+sample_number = 8
+taxonomic_group = "Pan"
+rig_archetype = "rig_pan"
+audio_prefix = "western_chimpanzee"
+home_sector = 3
+can_migrate_to_sector4 = false
+canopy_capable = true
+mass_kg = 58.0
+base_hp = 125.0
+move_speed = 6.6
+sprint_speed = 10.5
+melee_damage = 30.0
+baseline_tactics = Array[String](["STAB_THROUGH_CANVAS", "PIN_AND_FLANK", "CAVE_LEDGE_AMBUSH"])
+tier1_tactics = Array[String](["CRAFT_BLADE_SPEAR", "DETONATE_AMMO_CRATE"])
+tier2_tactics = Array[String](["SILENT_CRYO_RAID", "SMASH_FLOODLIGHTS"])
+stealable_specialties = Array[String](["machete", "combat_knife", "ammo_box", "frag_grenade"])
+greybox_color = Color(0.45, 0.33, 0.24, 1)
+greybox_scale = Vector3(0.7, 1.18, 0.68)

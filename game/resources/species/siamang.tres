@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/species_profile.gd" id="1_ne2cs"]
+
+[resource]
+script = ExtResource("1_ne2cs")
+species_id = "siamang"
+display_name = "Siamang"
+scientific_name = "Symphalangus syndactylus"
+alpha_codename = "Boomer"
+taxonomic_group = "Lesser Ape"
+rig_archetype = "rig_lesser_ape"
+audio_prefix = "siamang"
+canopy_capable = true
+mass_kg = 14.0
+base_hp = 55.0
+move_speed = 7.5
+sprint_speed = 13.0
+melee_damage = 10.0
+baseline_tactics = Array[String](["CANOPY_ALARM_CALL", "CANOPY_BYPASS", "PIN_AND_FLANK"])
+tier1_tactics = Array[String](["SILENT_SHADOW_TRACK", "STEAL_DROPPED_GEAR"])
+tier2_tactics = Array[String](["SILENT_CRYO_RAID", "SMASH_FLOODLIGHTS"])
+stealable_specialties = Array[String](["locker_key", "flashlight", "loose_mag"])
+greybox_color = Color(0.18, 0.17, 0.2, 1)
+greybox_scale = Vector3(0.45, 0.9, 0.45)

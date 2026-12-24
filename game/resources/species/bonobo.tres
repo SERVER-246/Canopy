@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/species_profile.gd" id="1_k33ti"]
+
+[resource]
+script = ExtResource("1_k33ti")
+species_id = "bonobo"
+display_name = "Bonobo"
+scientific_name = "Pan paniscus"
+alpha_codename = "The Matriarch"
+sample_number = 6
+taxonomic_group = "Pan"
+rig_archetype = "rig_pan"
+audio_prefix = "bonobo"
+home_sector = 2
+can_migrate_to_sector4 = false
+canopy_capable = true
+mass_kg = 42.0
+base_hp = 95.0
+move_speed = 6.5
+sprint_speed = 9.8
+melee_damage = 18.0
+baseline_tactics = Array[String](["SWARM_COHESION", "PIN_AND_FLANK", "COMMS_JAM_FLASHLIGHT"])
+tier1_tactics = Array[String](["STEAL_DROPPED_GEAR", "SCAVENGE_ARMOR_RECOVERY"])
+tier2_tactics = Array[String](["SILENT_CRYO_RAID", "SMASH_FLOODLIGHTS"])
+stealable_specialties = Array[String](["walkie_talkie", "flashlight", "gauze", "body_armor"])
+greybox_color = Color(0.25, 0.21, 0.24, 1)
+greybox_scale = Vector3(0.62, 1.15, 0.58)

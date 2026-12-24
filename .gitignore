@@ -1,0 +1,26 @@
+# Never commit the Godot engine binary folder (>100 MB exceeds GitHub limits)
+Godot_v4.7.2-stable_win64.exe/
+*.exe
+*.pck
+*.tpz
+
+# Godot 4 auto-generated cache & import artifacts
+game/.godot/
+.godot/
+
+# Exports & builds
+exports/
+builds/
+
+# Recorded playtest videos & large raw media (>100 MB exceeds GitHub limits)
+playtests/
+*.avi
+studio/raw/
+.venv/
+node_modules/
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
