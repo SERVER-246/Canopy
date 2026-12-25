@@ -16,6 +16,7 @@ builds/
 playtests/
 *.avi
 studio/raw/
+studio/style_reference/local_mood/
 .venv/
 node_modules/
 
