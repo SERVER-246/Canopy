@@ -54,8 +54,12 @@ For deep specifications, read the authoritative Bibles on demand (they supersede
 - **Viewmodel, Ballistics & Visor HUD:**
   - Highest micro-specular fidelity on first-person hands/weapons (coupled to canopy dapple + rain wetness); bullets through brush spawn shredded leaf bursts + stalk jitter.
   - Minimal 4-corner peripheral visor brackets shifting **Cyan -> Amber -> Crimson**, clean `[B]` rangefinder, cold-indigo/warm-core Act III Thermal (`thermal_mask = 0.0` for mud-coated Tapanuli), bold 2D corporate decals on props, zero overlapping `[M]` map labels.
-- **Strictly BANNED (`[CUT]`):** Hardware RT micro-reflections, CPU per-blade grass physics, motion blur, heavy explosion bloom, anamorphic flare spam, noisy alpha hair cards, unlit glowing eyes, or building full-island art before passing the **`50m × 50m` Look-Dev Corner** gate.
-- **Tier 2/3 Pre-Rigging Gate:** Before Blender `.glb` primate rigging, run frame-sheet studies on **1 official *K-Pop Demon Hunters* fast fight clip** (stepped `on-twos` impact holds vs soft Sanctuary poses) AND ***Crysis 2/3* Ceph Stalker/Grunt animalistic locomotion**.
+- **Tactile Stylized-PBR Midway & Solid-vs-Soft Jolt Physics Contract:**
+  - Use the **8 shared CC0 1K Poly Haven PBR sets** (`game/assets/textures/pbr/`) + **`ALPHA_SCISSOR` botanical leaf/fern/grass/vine cutouts** (`game/assets/textures/botanical/`, casting real leaf-shaped shadows) + **welded Blender `4.5 LTS` `.glb` modular meshes** (`studio/tools/generate_lookdev_glb_kit.py` -> `game/assets/models/`)—never stitch raw `BoxMesh`/`SphereMesh` blocks for hero trees, ruins, weapons, or the **catenary-draped walkable cloth Tent**.
+  - Keep `0m–34m` razor-sharp via **`FOG_MODE_DEPTH` (`fog_depth_begin >= 30m` in daylight) + `SSIL` + `SSAO` + `ReflectionProbe`** (zero milky near-camera fog wash).
+  - Enforce `StaticBody3D` colliders (`>= 0.35m` wall thickness) on all terrain, cliff-strata ledges, boulders, ruins, tree trunks, and closed Tent sidewalls (keeping Tent entrance walkable), while ground primates use `CharacterBody3D` + downward physics-trimesh raycast clamping (zero wall or terrain clipping).
+- **Strictly BANNED (`[CUT]`):** Hardware RT micro-reflections, CPU per-blade grass physics, motion blur, heavy explosion bloom, anamorphic flare spam, noisy alpha hair cards, unlit glowing eyes, lollipop sphere trees, or rigid board-box tents.
+- **Tier 2/3 Pre-Rigging Gate:** Before replacing `ProceduralPrimateRig` with the **4 shared chunky sculpted planar `.glb` primate rigs**, run frame-sheet studies on **1 official *K-Pop Demon Hunters* fast fight clip** AND ***Crysis 2/3* Ceph Stalker/Grunt animalistic locomotion**.
 
 ---
 

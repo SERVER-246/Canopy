@@ -1,20 +1,22 @@
 class_name LookDevCornerBuilder
 extends Node3D
 
-## Stage 1A — 50m x 50m Tier 1 Look-Dev Benchmark Corner (`Crysis 2/3 Remastered x K-Pop Demon Hunters`).
-## Validates every locked rule in `studio/style_sheet/VISUAL_STYLE_SHEET.md` before rolling out
-## across the full 1.2 km x 1.2 km Pelagus Island:
-##  1) 60/30/10 palette + #101417 anti-black-crush floor + CameraAttributesPractical portal eye adaptation
-##  2) Carved wet-mud S-curve footpath + triplanar humus/moss/litter + moving canopy dapple shadows
-##  3) Eye-level (1.45m - 1.95m) tall grass crouch submersion + traveling gust waves + ape stalking wakes
-##  4) Overgrown Brutalist Concrete Viaduct Arch & Quarantine Side-Bunker (3-band capillary soak/moss/concrete)
-##  5) Murky marsh pool (Beer's-Law depth fade + duckweed shoreline scum + rain & wading concentric ripples)
-##  6) Overhead +14m-22m canopy bough highways + Gibbon branch-landing crown shudder & falling leaf shower
-##  7) Zone-tinted Fresnel primate rim, light-gated tapetum eye-glint, Camp Lightboat, Thermal mud camo, 4-bracket visor
+## Stage 1A-v2 — 50m x 50m Tactile Stylized-PBR Look-Dev Benchmark Corner (`Crysis 2/3 x K-Pop Demon Hunters`).
+## Upgrades Stage 1A primitives to the locked AA "Smart Midway" pipeline:
+##  1) 8 Shared CC0 Poly Haven 1K Scanned PBR Sets (mud, leaf-litter, bark, spalled concrete, rust, basalt, linen canvas, gunmetal)
+##  2) 4 1024x1024 ALPHA_SCISSOR Botanical Cutouts (canopy leaf sprays, tropical ferns, serrated sawgrass tufts, hanging lianas)
+##     casting real razor-sharp leaf-shaped shadows onto mud & gunmetal
+##  3) 7 Continuous Welded Blender 4.5 `.glb` Assets (flared 5-fin buttress trees, beveled/fractured viaduct piers & girders,
+##     boolean-carved 0.48m-thick bunker shell, catenary-draped cloth Tent with open walkable flaps, planar basalt boulders,
+##     and 3,500-tri hero tactical rifle + gloved hand)
+##  4) Depth-delayed atmospheric fog (`0-34m` razor-sharp contrast + SSIL + SSAO + ReflectionProbe — zero milky foreground wash!)
+##  5) Full Jolt Physics Contract: `CharacterBody3D` player + trimesh/solid colliders on all walls/rocks/trunks/closed tent sides
+##     + real `CharacterBody3D` obstacle-steering primates snapped via downward trimesh raycasts (zero wall or terrain clipping!)
 
 const WATER_LEVEL_Y: float = -0.35
 const POOL_CENTER := Vector2(-5.5, -9.0)
 const POOL_RADII := Vector2(11.5, 7.5)
+const GRAVITY: float = 22.0
 
 enum PresetMode {
 	SUNLIT_DAY = 1,
@@ -28,8 +30,11 @@ var world_env: WorldEnvironment = null
 var sky_mat: ProceduralSkyMaterial = null
 var cam_attrs: CameraAttributesPractical = null
 var sun_light: DirectionalLight3D = null
+var refl_probe: ReflectionProbe = null
 
-var player_rig: Node3D = null
+var player_body: CharacterBody3D = null
+var player_col_shape: CapsuleShape3D = null
+var player_col_node: CollisionShape3D = null
 var player_cam: Camera3D = null
 var flashlight_spot: SpotLight3D = null
 var viewmodel_root: Node3D = null
@@ -37,8 +42,14 @@ var viewmodel_root: Node3D = null
 var terrain_mat: ShaderMaterial = null
 var grass_mat: ShaderMaterial = null
 var ruin_mat: ShaderMaterial = null
+var rebar_mat: ShaderMaterial = null
+var basalt_mat: ShaderMaterial = null
+var bark_mat: ShaderMaterial = null
+var tent_cloth_mat: ShaderMaterial = null
+var canopy_leaf_mat: ShaderMaterial = null
+var fern_mat: ShaderMaterial = null
+var vine_mat: ShaderMaterial = null
 var water_mat: ShaderMaterial = null
-var canopy_mat: ShaderMaterial = null
 var viewmodel_metal_mat: ShaderMaterial = null
 var viewmodel_stock_mat: ShaderMaterial = null
 var viewmodel_glove_mat: ShaderMaterial = null
@@ -47,16 +58,20 @@ var _primate_coat_mats: Array[ShaderMaterial] = []
 var _primate_eye_mats: Array[ShaderMaterial] = []
 var _sunbeam_meshes: Array[MeshInstance3D] = []
 
-var _stalker_ape: Node3D = null
+# Real collision-respecting CharacterBody3D primates!
+var _stalker_ape: CharacterBody3D = null
 var _stalker_rig: ProceduralPrimateRig = null
 var _stalker_eye_mats: Array[ShaderMaterial] = []
+var _stalker_waypoints: Array[Vector3] = []
+var _stalker_wp_idx: int = 0
 
-var _wader_ape: Node3D = null
+var _wader_ape: CharacterBody3D = null
 var _wader_rig: ProceduralPrimateRig = null
+var _wader_waypoints: Array[Vector3] = []
+var _wader_wp_idx: int = 0
 
 var _canopy_gibbon: Node3D = null
 var _canopy_gibbon_rig: ProceduralPrimateRig = null
-
 var _ridge_ape: Node3D = null
 var _tapanuli_mud_ape: Node3D = null
 var _sanctuary_mother_ape: Node3D = null
@@ -70,13 +85,11 @@ var _leaf_shred_particles: CPUParticles3D = null
 var _camp_work_lamp: OmniLight3D = null
 var _bunker_bounce_lamp: OmniLight3D = null
 
-# Visor HUD nodes
 var _visor_brackets: Array[ColorRect] = []
 var _preset_label: Label = null
 var _telemetry_label: Label = null
 var _rangefinder_label: Label = null
 
-# Interactive & simulation state
 var _current_preset: int = PresetMode.SUNLIT_DAY
 var _sim_time: float = 0.0
 var _weather_wetness: float = 0.28
@@ -92,7 +105,6 @@ var _gibbon_at_east_perch: bool = false
 var _shudder_amp: float = 0.0
 var _shudder_pos := Vector3(-1.5, 14.5, -8.5)
 
-# Optional deterministic screenshot capture (`--lookdev-capture=<dir>`)
 var _capture_dir: String = ""
 var _capture_active: bool = false
 var _capture_step: int = 0
@@ -104,20 +116,17 @@ static func trail_center_x(z: float) -> float:
 
 
 static func sample_ground_height(x: float, z: float) -> float:
-	# Sunken marsh basin around (-5.5, -9.0)
 	var dx_p: float = (x - POOL_CENTER.x) / POOL_RADII.x
 	var dz_p: float = (z - POOL_CENTER.y) / POOL_RADII.y
 	var pool_r2: float = dx_p * dx_p + dz_p * dz_p
 	var marsh_dip: float = 0.0
 	if pool_r2 < 1.35:
 		var t: float = clampf(1.0 - pool_r2 / 1.35, 0.0, 1.0)
-		marsh_dip = -1.62 * t * t
+		marsh_dip = -1.58 * t * t
 
-	# Curved dry tactical mud footpath embankment so trail skirts cleanly alongside the pool
 	var d_trail: float = absf(x - trail_center_x(z))
 	var trail_berm: float = (1.0 - smoothstep(1.4, 4.2, d_trail)) * 0.52
 
-	# Gentle rolling jungle floor + rising eastern bunker slope + distant northern ridge (60m vista)
 	var undulation: float = sin(x * 0.11) * cos(z * 0.09) * 0.34 + sin((x + z) * 0.06) * 0.24
 	var east_bank: float = smoothstep(5.5, 22.0, x) * 2.15
 	var west_berm: float = smoothstep(-15.0, -28.0, x) * 2.65
@@ -133,14 +142,14 @@ func _ready() -> void:
 	if not DisplayServer.get_name().to_lower().contains("headless") and not _capture_active:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
-	_init_shared_materials()
+	_init_pbr_and_botanical_materials()
 	_build_environment_and_sky()
 	_build_terrain_and_water()
-	_build_brutalist_viaduct_bunker_and_camp_lightboat()
-	_build_four_layer_jungle_and_canopy_highways()
+	_build_glb_viaduct_bunker_and_walkable_tent()
+	_build_glb_jungle_canopy_and_alpha_undergrowth()
 	_build_living_air_particles_and_sunbeams()
-	_build_simulation_primates()
-	_build_player_camera_and_world_coupled_viewmodel()
+	_build_collision_primates()
+	_build_character_player_and_glb_rifle()
 	_build_minimal_visor_hud()
 
 	apply_preset(PresetMode.SUNLIT_DAY)
@@ -160,48 +169,128 @@ func _parse_cli_capture_arg() -> void:
 				_capture_active = true
 
 
-func _init_shared_materials() -> void:
+func _tex(path: String) -> Texture2D:
+	return load(path) as Texture2D
+
+
+func _init_pbr_and_botanical_materials() -> void:
+	# 1) Scanned Mud + Forest Leaf Litter + Basalt Slope Terrain
 	terrain_mat = ShaderMaterial.new()
 	terrain_mat.shader = load("res://shaders/lookdev_terrain_mud.gdshader") as Shader
 	terrain_mat.set_shader_parameter("water_level_y", WATER_LEVEL_Y)
+	terrain_mat.set_shader_parameter("mud_albedo_tex", _tex("res://assets/textures/pbr/mud/albedo.jpg"))
+	terrain_mat.set_shader_parameter("mud_normal_tex", _tex("res://assets/textures/pbr/mud/normal.png"))
+	terrain_mat.set_shader_parameter("mud_orm_tex", _tex("res://assets/textures/pbr/mud/orm.jpg"))
+	terrain_mat.set_shader_parameter("litter_albedo_tex", _tex("res://assets/textures/pbr/litter/albedo.jpg"))
+	terrain_mat.set_shader_parameter("litter_normal_tex", _tex("res://assets/textures/pbr/litter/normal.png"))
+	terrain_mat.set_shader_parameter("litter_orm_tex", _tex("res://assets/textures/pbr/litter/orm.jpg"))
+	terrain_mat.set_shader_parameter("rock_albedo_tex", _tex("res://assets/textures/pbr/basalt/albedo.jpg"))
+	terrain_mat.set_shader_parameter("rock_normal_tex", _tex("res://assets/textures/pbr/basalt/normal.png"))
+	terrain_mat.set_shader_parameter("rock_orm_tex", _tex("res://assets/textures/pbr/basalt/orm.jpg"))
 
+	# 2) ALPHA_SCISSOR Serrated Sawgrass / Reed Hunting Tufts
 	grass_mat = ShaderMaterial.new()
 	grass_mat.shader = load("res://shaders/lookdev_tall_grass.gdshader") as Shader
+	grass_mat.set_shader_parameter("grass_albedo_tex", _tex("res://assets/textures/botanical/tall_grass_reed_tuft_albedo.png"))
+	grass_mat.set_shader_parameter("grass_normal_tex", _tex("res://assets/textures/botanical/tall_grass_reed_tuft_normal.png"))
 
+	# 3) Scanned Spalled Concrete + Rusted Rebar + Basalt Rock Triplanar Shaders
+	var ruin_sh := load("res://shaders/brutalist_ruin.gdshader") as Shader
 	ruin_mat = ShaderMaterial.new()
-	ruin_mat.shader = load("res://shaders/brutalist_ruin.gdshader") as Shader
+	ruin_mat.shader = ruin_sh
 	ruin_mat.set_shader_parameter("water_level_y", WATER_LEVEL_Y)
+	ruin_mat.set_shader_parameter("concrete_albedo_tex", _tex("res://assets/textures/pbr/concrete/albedo.jpg"))
+	ruin_mat.set_shader_parameter("concrete_normal_tex", _tex("res://assets/textures/pbr/concrete/normal.png"))
+	ruin_mat.set_shader_parameter("concrete_orm_tex", _tex("res://assets/textures/pbr/concrete/orm.jpg"))
+	ruin_mat.set_shader_parameter("rust_albedo_tex", _tex("res://assets/textures/pbr/rust/albedo.jpg"))
+	ruin_mat.set_shader_parameter("rust_normal_tex", _tex("res://assets/textures/pbr/rust/normal.png"))
+	ruin_mat.set_shader_parameter("rust_orm_tex", _tex("res://assets/textures/pbr/rust/orm.jpg"))
 
+	rebar_mat = ruin_mat.duplicate() as ShaderMaterial
+	rebar_mat.set_shader_parameter("is_metal_rebar", 1.0)
+
+	basalt_mat = ShaderMaterial.new()
+	basalt_mat.shader = ruin_sh
+	basalt_mat.set_shader_parameter("water_level_y", WATER_LEVEL_Y)
+	basalt_mat.set_shader_parameter("tint_color", Color(0.54, 0.58, 0.60))
+	basalt_mat.set_shader_parameter("concrete_albedo_tex", _tex("res://assets/textures/pbr/basalt/albedo.jpg"))
+	basalt_mat.set_shader_parameter("concrete_normal_tex", _tex("res://assets/textures/pbr/basalt/normal.png"))
+	basalt_mat.set_shader_parameter("concrete_orm_tex", _tex("res://assets/textures/pbr/basalt/orm.jpg"))
+	basalt_mat.set_shader_parameter("rust_albedo_tex", _tex("res://assets/textures/pbr/rust/albedo.jpg"))
+	basalt_mat.set_shader_parameter("rust_normal_tex", _tex("res://assets/textures/pbr/rust/normal.png"))
+	basalt_mat.set_shader_parameter("rust_orm_tex", _tex("res://assets/textures/pbr/rust/orm.jpg"))
+
+	# 4) Scanned Rainforest Bark (`bark_willow_02`)
+	bark_mat = ShaderMaterial.new()
+	bark_mat.shader = load("res://shaders/lookdev_bark_pbr.gdshader") as Shader
+	bark_mat.set_shader_parameter("bark_albedo_tex", _tex("res://assets/textures/pbr/bark/albedo.jpg"))
+	bark_mat.set_shader_parameter("bark_normal_tex", _tex("res://assets/textures/pbr/bark/normal.png"))
+	bark_mat.set_shader_parameter("bark_orm_tex", _tex("res://assets/textures/pbr/bark/orm.jpg"))
+
+	# 5) Draped Woven Ripstop Olive Canvas Tent (`rough_linen`)
+	tent_cloth_mat = ShaderMaterial.new()
+	tent_cloth_mat.shader = load("res://shaders/lookdev_tent_cloth.gdshader") as Shader
+	tent_cloth_mat.set_shader_parameter("canvas_albedo_tex", _tex("res://assets/textures/pbr/canvas/albedo.jpg"))
+	tent_cloth_mat.set_shader_parameter("canvas_normal_tex", _tex("res://assets/textures/pbr/canvas/normal.png"))
+	tent_cloth_mat.set_shader_parameter("canvas_orm_tex", _tex("res://assets/textures/pbr/canvas/orm.jpg"))
+
+	# 6) ALPHA_SCISSOR Botanical Canopy Leaf Sprays, Tropical Ferns & Hanging Liana Vines
+	var bot_sh := load("res://shaders/lookdev_botanical_alpha.gdshader") as Shader
+	canopy_leaf_mat = ShaderMaterial.new()
+	canopy_leaf_mat.shader = bot_sh
+	canopy_leaf_mat.set_shader_parameter("foliage_albedo_tex", _tex("res://assets/textures/botanical/canopy_branch_cluster_albedo.png"))
+	canopy_leaf_mat.set_shader_parameter("foliage_normal_tex", _tex("res://assets/textures/botanical/canopy_branch_cluster_normal.png"))
+	canopy_leaf_mat.set_shader_parameter("wind_sway_amp", 0.20)
+
+	fern_mat = ShaderMaterial.new()
+	fern_mat.shader = bot_sh
+	fern_mat.set_shader_parameter("foliage_albedo_tex", _tex("res://assets/textures/botanical/tropical_fern_frond_albedo.png"))
+	fern_mat.set_shader_parameter("foliage_normal_tex", _tex("res://assets/textures/botanical/tropical_fern_frond_normal.png"))
+	fern_mat.set_shader_parameter("wind_sway_amp", 0.12)
+
+	vine_mat = ShaderMaterial.new()
+	vine_mat.shader = bot_sh
+	vine_mat.set_shader_parameter("foliage_albedo_tex", _tex("res://assets/textures/botanical/hanging_liana_vine_albedo.png"))
+	vine_mat.set_shader_parameter("foliage_normal_tex", _tex("res://assets/textures/botanical/hanging_liana_vine_normal.png"))
+	vine_mat.set_shader_parameter("wind_sway_amp", 0.24)
+
+	# 7) Murky Swamp Water + Scanned Gunmetal/Linen Hero Viewmodel Materials
 	water_mat = ShaderMaterial.new()
 	water_mat.shader = load("res://shaders/lookdev_murky_water.gdshader") as Shader
 	water_mat.set_shader_parameter("pool_center", POOL_CENTER)
 	water_mat.set_shader_parameter("pool_radii", POOL_RADII)
 	water_mat.set_shader_parameter("max_pool_depth", 1.25)
 
-	canopy_mat = ShaderMaterial.new()
-	canopy_mat.shader = load("res://shaders/lookdev_canopy_bough.gdshader") as Shader
-
 	var vm_shader := load("res://shaders/lookdev_viewmodel_metal.gdshader") as Shader
 	viewmodel_metal_mat = ShaderMaterial.new()
 	viewmodel_metal_mat.shader = vm_shader
-	viewmodel_metal_mat.set_shader_parameter("base_albedo", Color(0.16, 0.17, 0.19))
-	viewmodel_metal_mat.set_shader_parameter("base_metallic", 0.84)
+	viewmodel_metal_mat.set_shader_parameter("detail_albedo_tex", _tex("res://assets/textures/pbr/gunmetal/albedo.jpg"))
+	viewmodel_metal_mat.set_shader_parameter("detail_normal_tex", _tex("res://assets/textures/pbr/gunmetal/normal.png"))
+	viewmodel_metal_mat.set_shader_parameter("detail_orm_tex", _tex("res://assets/textures/pbr/gunmetal/orm.jpg"))
+	viewmodel_metal_mat.set_shader_parameter("base_albedo", Color(0.18, 0.20, 0.22))
+	viewmodel_metal_mat.set_shader_parameter("base_metallic", 0.88)
 	viewmodel_metal_mat.set_shader_parameter("base_roughness", 0.28)
-	viewmodel_metal_mat.set_shader_parameter("micro_pattern_scale", 62.0)
+	viewmodel_metal_mat.set_shader_parameter("uv_scale", 4.0)
 
 	viewmodel_stock_mat = ShaderMaterial.new()
 	viewmodel_stock_mat.shader = vm_shader
-	viewmodel_stock_mat.set_shader_parameter("base_albedo", Color(0.28, 0.18, 0.11))
+	viewmodel_stock_mat.set_shader_parameter("detail_albedo_tex", _tex("res://assets/textures/pbr/bark/albedo.jpg"))
+	viewmodel_stock_mat.set_shader_parameter("detail_normal_tex", _tex("res://assets/textures/pbr/gunmetal/normal.png"))
+	viewmodel_stock_mat.set_shader_parameter("detail_orm_tex", _tex("res://assets/textures/pbr/gunmetal/orm.jpg"))
+	viewmodel_stock_mat.set_shader_parameter("base_albedo", Color(0.24, 0.17, 0.12))
 	viewmodel_stock_mat.set_shader_parameter("base_metallic", 0.08)
-	viewmodel_stock_mat.set_shader_parameter("base_roughness", 0.56)
-	viewmodel_stock_mat.set_shader_parameter("micro_pattern_scale", 28.0)
+	viewmodel_stock_mat.set_shader_parameter("base_roughness", 0.54)
+	viewmodel_stock_mat.set_shader_parameter("uv_scale", 2.5)
 
 	viewmodel_glove_mat = ShaderMaterial.new()
 	viewmodel_glove_mat.shader = vm_shader
+	viewmodel_glove_mat.set_shader_parameter("detail_albedo_tex", _tex("res://assets/textures/pbr/canvas/albedo.jpg"))
+	viewmodel_glove_mat.set_shader_parameter("detail_normal_tex", _tex("res://assets/textures/pbr/canvas/normal.png"))
+	viewmodel_glove_mat.set_shader_parameter("detail_orm_tex", _tex("res://assets/textures/pbr/canvas/orm.jpg"))
 	viewmodel_glove_mat.set_shader_parameter("base_albedo", Color(0.11, 0.13, 0.12))
 	viewmodel_glove_mat.set_shader_parameter("base_metallic", 0.22)
 	viewmodel_glove_mat.set_shader_parameter("base_roughness", 0.42)
-	viewmodel_glove_mat.set_shader_parameter("micro_pattern_scale", 88.0)
+	viewmodel_glove_mat.set_shader_parameter("uv_scale", 8.0)
 
 
 func _build_environment_and_sky() -> void:
@@ -209,64 +298,69 @@ func _build_environment_and_sky() -> void:
 	var env := Environment.new()
 
 	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sun_angle_max = 24.0
-	sky_mat.sun_curve = 0.08
+	sky_mat.sun_angle_max = 18.0
+	sky_mat.sun_curve = 0.07
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.34
+	env.ambient_light_sky_contribution = 0.28
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_white = 6.0
+	env.tonemap_white = 6.2
 
 	var is_headless := DisplayServer.get_name().to_lower().contains("headless")
 	env.ssao_enabled = not is_headless
-	env.ssao_radius = 1.35
-	env.ssao_intensity = 2.35
+	env.ssao_radius = 1.20
+	env.ssao_intensity = 2.65
+	env.ssil_enabled = not is_headless
+	env.ssil_radius = 3.5
+	env.ssil_intensity = 1.15
 	env.ssr_enabled = not is_headless
 	env.glow_enabled = not is_headless
-	env.glow_intensity = 0.28
-	env.glow_bloom = 0.03
+	env.glow_intensity = 0.24
+	env.glow_bloom = 0.02
 
+	# CRITICAL FIX: Depth-delayed fog keeps 0m - 34m razor-sharp (zero milky foreground haze!)
 	env.fog_enabled = true
-	env.fog_aerial_perspective = 0.18
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = 34.0
+	env.fog_depth_end = 148.0
+	env.fog_aerial_perspective = 0.12
 	env.volumetric_fog_enabled = not is_headless
-	env.volumetric_fog_anisotropy = 0.76
-	env.volumetric_fog_length = 95.0
+	env.volumetric_fog_anisotropy = 0.80
+	env.volumetric_fog_length = 88.0
 
-	# Portal Eye Adaptation (~0.5s smooth auto-exposure stepping out of dark bunker/cave into sun, clamped to avoid sky washout!)
 	cam_attrs = CameraAttributesPractical.new()
 	cam_attrs.auto_exposure_enabled = not is_headless
 	cam_attrs.auto_exposure_speed = 2.2
-	cam_attrs.auto_exposure_min_sensitivity = 75.0
-	cam_attrs.auto_exposure_max_sensitivity = 250.0
+	cam_attrs.auto_exposure_min_sensitivity = 85.0
+	cam_attrs.auto_exposure_max_sensitivity = 235.0
 	world_env.camera_attributes = cam_attrs
 	world_env.environment = env
 	add_child(world_env)
 
 	sun_light = DirectionalLight3D.new()
 	sun_light.shadow_enabled = true
-	sun_light.light_volumetric_fog_energy = 2.4
+	sun_light.light_volumetric_fog_energy = 1.65
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.directional_shadow_max_distance = 85.0
+	sun_light.directional_shadow_max_distance = 72.0
+	sun_light.directional_shadow_split_1 = 0.08
+	sun_light.directional_shadow_split_2 = 0.22
+	sun_light.directional_shadow_split_3 = 0.48
 	add_child(sun_light)
 
-	# Localized valley mist pocket drifting beneath the brutalist viaduct arch
 	if not is_headless:
-		var arch_fog := FogVolume.new()
-		arch_fog.size = Vector3(26.0, 7.5, 20.0)
-		arch_fog.position = Vector3(-3.0, 2.2, -11.5)
-		var fmat := FogMaterial.new()
-		fmat.density = 0.032
-		fmat.albedo = Color(0.72, 0.84, 0.82)
-		arch_fog.material = fmat
-		add_child(arch_fog)
+		refl_probe = ReflectionProbe.new()
+		refl_probe.size = Vector3(70.0, 32.0, 70.0)
+		refl_probe.position = Vector3(0.0, 6.0, -2.0)
+		refl_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+		refl_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
+		add_child(refl_probe)
 
 
 func _build_terrain_and_water() -> void:
-	# High-resolution 56m x 56m core (0.5m cells) + outer backdrop ridge out to +-72m
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
@@ -292,18 +386,18 @@ func _build_terrain_and_water() -> void:
 			var v01 := Vector3(x0, sample_ground_height(x0, z1), z1)
 			var v11 := Vector3(x1, sample_ground_height(x1, z1), z1)
 
-			st.set_uv(Vector2(x0 * 0.1, z0 * 0.1))
+			st.set_uv(Vector2(x0 * 0.25, z0 * 0.25))
 			st.add_vertex(v00)
-			st.set_uv(Vector2(x1 * 0.1, z0 * 0.1))
+			st.set_uv(Vector2(x1 * 0.25, z0 * 0.25))
 			st.add_vertex(v10)
-			st.set_uv(Vector2(x0 * 0.1, z1 * 0.1))
+			st.set_uv(Vector2(x0 * 0.25, z1 * 0.25))
 			st.add_vertex(v01)
 
-			st.set_uv(Vector2(x1 * 0.1, z0 * 0.1))
+			st.set_uv(Vector2(x1 * 0.25, z0 * 0.25))
 			st.add_vertex(v10)
-			st.set_uv(Vector2(x1 * 0.1, z1 * 0.1))
+			st.set_uv(Vector2(x1 * 0.25, z1 * 0.25))
 			st.add_vertex(v11)
-			st.set_uv(Vector2(x0 * 0.1, z1 * 0.1))
+			st.set_uv(Vector2(x0 * 0.25, z1 * 0.25))
 			st.add_vertex(v01)
 
 	st.generate_normals()
@@ -315,12 +409,16 @@ func _build_terrain_and_water() -> void:
 	add_child(terrain_mi)
 
 	var tbody := StaticBody3D.new()
+	tbody.name = "LookDevTerrainBody"
+	tbody.collision_layer = 1
+	tbody.collision_mask = 1
 	var tcol := CollisionShape3D.new()
-	tcol.shape = terrain_mesh.create_trimesh_shape()
+	var tri := terrain_mesh.create_trimesh_shape()
+	tri.backface_collision = true
+	tcol.shape = tri
 	tbody.add_child(tcol)
 	add_child(tbody)
 
-	# Sunken Murky Marsh Pool Water Plane (Beer's-Law depth fade + shoreline duckweed + wading ripples)
 	var water_mi := MeshInstance3D.new()
 	water_mi.name = "MurkyMarshPool"
 	var wplane := PlaneMesh.new()
@@ -333,73 +431,83 @@ func _build_terrain_and_water() -> void:
 	add_child(water_mi)
 
 
-func _build_brutalist_viaduct_bunker_and_camp_lightboat() -> void:
+func _instantiate_glb_with_materials_and_trimesh(
+	parent: Node3D,
+	res_path: String,
+	pos: Vector3,
+	rot_rad: Vector3,
+	scale_vec: Vector3,
+	mat_rules: Dictionary,
+	add_trimesh_collision: bool = true
+) -> Node3D:
+	var packed := load(res_path) as PackedScene
+	var inst := packed.instantiate() as Node3D
+	inst.position = pos
+	inst.rotation = rot_rad
+	inst.scale = scale_vec
+	parent.add_child(inst)
+	_apply_glb_materials_and_colliders_recursive(inst, mat_rules, add_trimesh_collision)
+	return inst
+
+
+func _apply_glb_materials_and_colliders_recursive(node: Node, mat_rules: Dictionary, add_col: bool) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var lname: String = mi.name.to_lower()
+		for key: String in mat_rules.keys():
+			if key == "*" or lname.contains(key):
+				mi.material_override = mat_rules[key] as Material
+				break
+		if add_col and mi.mesh != null and not lname.contains("leaf") and not lname.contains("rebar"):
+			var sb := StaticBody3D.new()
+			sb.collision_layer = 1
+			sb.collision_mask = 1
+			var cs := CollisionShape3D.new()
+			var tri := mi.mesh.create_trimesh_shape()
+			tri.backface_collision = true
+			cs.shape = tri
+			sb.add_child(cs)
+			mi.add_child(sb)
+	for ch: Node in node.get_children():
+		_apply_glb_materials_and_colliders_recursive(ch, mat_rules, add_col)
+
+
+func _build_glb_viaduct_bunker_and_walkable_tent() -> void:
 	var ruins := Node3D.new()
-	ruins.name = "OvergrownBrutalistRuins"
+	ruins.name = "ModularGLBBrutalistKit"
 	add_child(ruins)
 
-	# 1) Collapsed Concrete Research Viaduct Arch spanning marsh & trail (`Crysis 3` Liberty Dome decay!)
-	# West Pier planted deep in marsh water -> showcases 3-band capillary soak + moss + chalky concrete!
-	_add_ruin_box(ruins, Vector3(2.4, 8.8, 3.0), Vector3(-7.6, 2.8, -10.8), Vector3(0.0, 0.08, 0.03))
-	_add_ruin_box(ruins, Vector3(3.2, 1.4, 3.8), Vector3(-7.6, -0.5, -10.8))
-	# East Pier flanking the wet-mud trail
-	_add_ruin_box(ruins, Vector3(2.4, 8.6, 3.0), Vector3(4.6, 3.8, -10.5), Vector3(0.0, -0.06, -0.02))
-	_add_ruin_box(ruins, Vector3(3.1, 1.5, 3.6), Vector3(4.6, 0.4, -10.5))
-	# Fractured Overhead Concrete Deck Girder (broken gap in center letting volumetric sunshaft slice through!)
-	_add_ruin_box(ruins, Vector3(5.6, 1.65, 3.4), Vector3(-5.5, 7.1, -10.7), Vector3(0.0, 0.0, -0.08))
-	_add_ruin_box(ruins, Vector3(5.2, 1.65, 3.4), Vector3(2.8, 7.0, -10.5), Vector3(0.0, 0.0, 0.06))
-	# Fallen concrete slab half-submerged in the murky water
-	_add_ruin_box(ruins, Vector3(2.8, 0.75, 2.1), Vector3(-2.4, WATER_LEVEL_Y + 0.08, -9.8), Vector3(0.18, 0.35, -0.22))
+	var pier_mats := {"rebar": rebar_mat, "*": ruin_mat}
+	# 1) Twin Welded Fractured Viaduct Piers & Coffered Broken Deck Girders (`viaduct_fractured_pier.glb` & `viaduct_broken_girder.glb`)
+	_instantiate_glb_with_materials_and_trimesh(ruins, "res://assets/models/lookdev/viaduct_fractured_pier.glb", Vector3(-7.6, 0.0, -10.8), Vector3(0.0, 0.08, 0.02), Vector3.ONE, pier_mats, true)
+	_instantiate_glb_with_materials_and_trimesh(ruins, "res://assets/models/lookdev/viaduct_fractured_pier.glb", Vector3(4.6, 0.25, -10.5), Vector3(0.0, -0.06, -0.02), Vector3.ONE, pier_mats, true)
 
-	# Exposed rusted rebar rods jutting out of fractured viaduct deck
-	var rebar_mat := StandardMaterial3D.new()
-	rebar_mat.albedo_color = Color(0.46, 0.25, 0.16)
-	rebar_mat.roughness = 0.62
-	rebar_mat.metallic = 0.65
-	for i: int in range(6):
-		var rod := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.032
-		cyl.bottom_radius = 0.032
-		cyl.height = 1.65
-		cyl.material = rebar_mat
-		rod.mesh = cyl
-		rod.position = Vector3(-2.4 + float(i) * 0.48, 6.85 + sin(float(i)) * 0.22, -10.5 + cos(float(i) * 1.7) * 0.6)
-		rod.rotation = Vector3(0.25 * sin(float(i)), 0.0, PI * 0.46 + float(i) * 0.06)
-		ruins.add_child(rod)
+	_instantiate_glb_with_materials_and_trimesh(ruins, "res://assets/models/lookdev/viaduct_broken_girder.glb", Vector3(-5.5, 7.2, -10.7), Vector3(0.0, 0.0, -0.06), Vector3.ONE, pier_mats, true)
+	_instantiate_glb_with_materials_and_trimesh(ruins, "res://assets/models/lookdev/viaduct_broken_girder.glb", Vector3(2.9, 7.1, -10.5), Vector3(0.0, PI, 0.05), Vector3.ONE, pier_mats, true)
 
-	# Distant Sky-Grid Containment Truss Spire rising above treeline at z = -44m (zero-HUD orientation landmark!)
-	_add_ruin_box(ruins, Vector3(2.2, 22.0, 2.2), Vector3(-16.0, 12.0, -42.0), Vector3(0.04, 0.2, -0.05))
-	_add_ruin_box(ruins, Vector3(7.5, 1.1, 1.4), Vector3(-15.5, 21.5, -42.0), Vector3(0.0, 0.2, -0.10))
+	# Distant Sky-Grid Containment Spire (`42m` North)
+	_instantiate_glb_with_materials_and_trimesh(ruins, "res://assets/models/lookdev/viaduct_fractured_pier.glb", Vector3(-16.0, 1.0, -42.0), Vector3(0.03, 0.2, -0.04), Vector3(0.95, 2.85, 0.95), pier_mats, false)
 
-	# 2) Dark Quarantine Side-Bunker with Bright Jungle Doorway Portal + Warm Amber Interior Floor Bounce
+	# 2) Continuous Boolean-Carved Quarantine Side-Bunker (`0.48m` solid Jolt walls + chamfered West doorway portal!)
 	var by: float = sample_ground_height(10.5, 5.5)
-	_add_ruin_box(ruins, Vector3(6.4, 0.35, 6.6), Vector3(10.5, by + 0.05, 5.5)) # Floor
-	_add_ruin_box(ruins, Vector3(6.4, 3.3, 0.55), Vector3(10.5, by + 1.75, 2.4))  # North wall
-	_add_ruin_box(ruins, Vector3(6.4, 3.3, 0.55), Vector3(10.5, by + 1.75, 8.6))  # South wall
-	_add_ruin_box(ruins, Vector3(0.55, 3.3, 6.6), Vector3(13.5, by + 1.75, 5.5))  # East back wall
-	# West doorway portal facing the sunlit trail
-	_add_ruin_box(ruins, Vector3(0.55, 3.3, 2.1), Vector3(7.5, by + 1.75, 3.2))
-	_add_ruin_box(ruins, Vector3(0.55, 3.3, 2.1), Vector3(7.5, by + 1.75, 7.8))
-	_add_ruin_box(ruins, Vector3(0.55, 0.95, 2.6), Vector3(7.5, by + 2.92, 5.5))
-	_add_ruin_box(ruins, Vector3(6.8, 0.45, 7.0), Vector3(10.5, by + 3.55, 5.5))  # Roof slab
+	_instantiate_glb_with_materials_and_trimesh(ruins, "res://assets/models/lookdev/quarantine_bunker_shell.glb", Vector3(10.5, by - 0.12, 5.5), Vector3.ZERO, Vector3.ONE, {"*": ruin_mat}, true)
 
 	_bunker_bounce_lamp = OmniLight3D.new()
-	_bunker_bounce_lamp.position = Vector3(11.4, by + 1.15, 5.5)
-	_bunker_bounce_lamp.light_color = Color(0.96, 0.62, 0.24)
-	_bunker_bounce_lamp.light_energy = 1.85
-	_bunker_bounce_lamp.omni_range = 7.5
+	_bunker_bounce_lamp.position = Vector3(11.3, by + 1.35, 5.5)
+	_bunker_bounce_lamp.light_color = Color(0.98, 0.64, 0.25)
+	_bunker_bounce_lamp.light_energy = 2.05
+	_bunker_bounce_lamp.omni_range = 7.8
 	ruins.add_child(_bunker_bounce_lamp)
 
-	# 3) Bold 2D Diegetic Prop Branding: Aethelgard Bio-Hazard Placard & High-Chroma Red Fuel Jerrycan (`#C8332B`)
+	# 3) Diegetic Aethelgard Bio-Hazard Quarantine Sign & Solid Red Fuel Jerrycan
 	var sign_y: float = sample_ground_height(4.8, -2.5)
 	var post := MeshInstance3D.new()
 	var pcyl := CylinderMesh.new()
 	pcyl.top_radius = 0.045
 	pcyl.bottom_radius = 0.05
 	pcyl.height = 1.65
-	pcyl.material = rebar_mat
 	post.mesh = pcyl
+	post.material_override = rebar_mat
 	post.position = Vector3(4.8, sign_y + 0.80, -2.5)
 	ruins.add_child(post)
 
@@ -435,178 +543,196 @@ func _build_brutalist_viaduct_bunker_and_camp_lightboat() -> void:
 	sign_lbl.position = Vector3(0.0, -0.08, 0.032)
 	placard.add_child(sign_lbl)
 
-	# Red Fuel Jerrycan anchor prop beside bunker steps
+	var can_body := StaticBody3D.new()
+	can_body.position = Vector3(6.8, sample_ground_height(6.8, 3.8) + 0.19, 3.8)
+	can_body.rotation_degrees = Vector3(0.0, 18.0, 0.0)
 	var can_mi := MeshInstance3D.new()
 	var cbox := BoxMesh.new()
-	cbox.size = Vector3(0.24, 0.38, 0.32)
+	cbox.size = Vector3(0.26, 0.40, 0.34)
 	var cmat := StandardMaterial3D.new()
-	cmat.albedo_color = Color(0.78, 0.20, 0.17)
-	cmat.roughness = 0.36
+	cmat.albedo_color = Color(0.78, 0.18, 0.15)
+	cmat.roughness = 0.34
 	cbox.material = cmat
 	can_mi.mesh = cbox
-	can_mi.position = Vector3(6.9, sample_ground_height(6.9, 3.8) + 0.19, 3.8)
-	can_mi.rotation_degrees = Vector3(0.0, 18.0, 0.0)
-	ruins.add_child(can_mi)
+	can_body.add_child(can_mi)
+	var can_cs := CollisionShape3D.new()
+	var can_bs := BoxShape3D.new()
+	can_bs.size = Vector3(0.36, 0.44, 0.40)
+	can_cs.shape = can_bs
+	can_body.add_child(can_cs)
+	ruins.add_child(can_body)
 
-	# 4) Forward Camp "Fragile Lightboat" Alcove (South-East corner: olive canvas tent + warm work lamp + cyan Cryo-Cooler)
-	var cx: float = 6.2
-	var cz: float = 15.5
+	# 4) Catenary Draped Cloth Tent (`draped_canvas_tent.glb`) — Thin Ripstop Linen + Solid Side/Rear Frame + Open Walk-In Entrance!
+	var cx: float = 6.6
+	var cz: float = 15.2
 	var cy: float = sample_ground_height(cx, cz)
-	var canvas_mat := StandardMaterial3D.new()
-	canvas_mat.albedo_color = Color(0.24, 0.29, 0.20)
-	canvas_mat.roughness = 0.88
-	for side: float in [-1.0, 1.0]:
-		var flap := MeshInstance3D.new()
-		var fbox := BoxMesh.new()
-		fbox.size = Vector3(0.08, 2.2, 3.2)
-		fbox.material = canvas_mat
-		flap.mesh = fbox
-		flap.position = Vector3(cx + side * 0.82, cy + 0.92, cz)
-		flap.rotation.z = side * 0.46
-		ruins.add_child(flap)
+	var pole_pbr := viewmodel_metal_mat.duplicate() as ShaderMaterial
+	var tent_inst := _instantiate_glb_with_materials_and_trimesh(
+		ruins,
+		"res://assets/models/lookdev/draped_canvas_tent.glb",
+		Vector3(cx, cy - 0.04, cz),
+		Vector3(0.0, -PI * 0.5, 0.0), # Face open tie-back entrance (-X) straight toward the wet-mud trail!
+		Vector3.ONE,
+		{"pole": pole_pbr, "*": tent_cloth_mat},
+		false
+	)
+	# Dedicated >= 0.35m thick Jolt colliders on the two sloped sidewalls & closed rear gable ONLY — leaving front entrance 100% walkable!
+	var tent_sb := StaticBody3D.new()
+	tent_sb.collision_layer = 1
+	tent_sb.collision_mask = 1
+	tent_inst.add_child(tent_sb)
+	for side_s: float in [-1.0, 1.0]:
+		var sw := CollisionShape3D.new()
+		var sbs := BoxShape3D.new()
+		sbs.size = Vector3(0.36, 2.55, 3.65)
+		sw.shape = sbs
+		sw.position = Vector3(side_s * 1.15, 1.15, 0.0)
+		sw.rotation.z = -side_s * 0.68
+		tent_sb.add_child(sw)
+	var rear_c := CollisionShape3D.new()
+	var rbs := BoxShape3D.new()
+	rbs.size = Vector3(3.8, 2.3, 0.38)
+	rear_c.shape = rbs
+	rear_c.position = Vector3(0.0, 1.1, -1.82)
+	tent_sb.add_child(rear_c)
 
+	# Solid Cryo-Cooler inside Tent + Glowing Cyan Sample Tubes + Warm Flickering Generator Lamp
+	var cryo_sb := StaticBody3D.new()
+	cryo_sb.position = Vector3(cx + 0.85, cy + 0.38, cz + 0.45)
 	var cryo_mi := MeshInstance3D.new()
 	var cr_box := BoxMesh.new()
-	cr_box.size = Vector3(0.62, 0.72, 0.48)
-	var cr_mat := StandardMaterial3D.new()
-	cr_mat.albedo_color = Color(0.14, 0.24, 0.28)
-	cr_mat.roughness = 0.35
-	cr_box.material = cr_mat
+	cr_box.size = Vector3(0.64, 0.76, 0.52)
 	cryo_mi.mesh = cr_box
-	cryo_mi.position = Vector3(cx + 0.15, cy + 0.36, cz + 0.45)
-	ruins.add_child(cryo_mi)
+	cryo_mi.material_override = viewmodel_metal_mat
+	cryo_sb.add_child(cryo_mi)
+	var cr_cs := CollisionShape3D.new()
+	var cr_bs := BoxShape3D.new()
+	cr_bs.size = Vector3(0.68, 0.80, 0.56)
+	cr_cs.shape = cr_bs
+	cryo_sb.add_child(cr_cs)
 
 	var vial_glow := MeshInstance3D.new()
 	var vbox := BoxMesh.new()
-	vbox.size = Vector3(0.42, 0.18, 0.08)
+	vbox.size = Vector3(0.42, 0.20, 0.08)
 	var vmat := StandardMaterial3D.new()
 	vmat.albedo_color = Color(0.29, 0.86, 0.78)
 	vmat.emission_enabled = true
 	vmat.emission = Color(0.29, 0.86, 0.78)
-	vmat.emission_energy_multiplier = 2.8
+	vmat.emission_energy_multiplier = 2.6
 	vbox.material = vmat
 	vial_glow.mesh = vbox
-	vial_glow.position = Vector3(0.0, 0.14, -0.24)
+	vial_glow.position = Vector3(-0.26, 0.14, 0.0)
+	vial_glow.rotation_degrees.y = 90.0
 	cryo_mi.add_child(vial_glow)
+	ruins.add_child(cryo_sb)
 
 	_camp_work_lamp = OmniLight3D.new()
-	_camp_work_lamp.position = Vector3(cx - 0.35, cy + 1.45, cz - 0.85)
-	_camp_work_lamp.light_color = Color(1.0, 0.72, 0.34)
-	_camp_work_lamp.light_energy = 2.4
-	_camp_work_lamp.omni_range = 10.5
+	_camp_work_lamp.position = Vector3(cx - 0.25, cy + 1.65, cz - 0.20)
+	_camp_work_lamp.light_color = Color(1.0, 0.74, 0.36)
+	_camp_work_lamp.light_energy = 2.55
+	_camp_work_lamp.omni_range = 11.0
 	_camp_work_lamp.shadow_enabled = true
 	ruins.add_child(_camp_work_lamp)
 
 
-func _add_ruin_box(parent: Node3D, sz: Vector3, pos: Vector3, rot: Vector3 = Vector3.ZERO) -> void:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = sz
-	mi.mesh = bm
-	mi.material_override = ruin_mat
-	mi.position = pos
-	mi.rotation = rot
-	parent.add_child(mi)
-
-	var sb := StaticBody3D.new()
-	sb.position = pos
-	sb.rotation = rot
-	var cs := CollisionShape3D.new()
-	var bs := BoxShape3D.new()
-	bs.size = sz
-	cs.shape = bs
-	sb.add_child(cs)
-	parent.add_child(sb)
-
-
-func _build_four_layer_jungle_and_canopy_highways() -> void:
+func _build_glb_jungle_canopy_and_alpha_undergrowth() -> void:
 	var flora := Node3D.new()
-	flora.name = "FourLayerCrysisJungle"
+	flora.name = "TactilePBRJungle"
 	add_child(flora)
 
-	var bark_mat := StandardMaterial3D.new()
-	bark_mat.albedo_color = Color(0.16, 0.13, 0.10)
-	bark_mat.roughness = 0.90
-
-	# Layer 2: Seam-hiding Basalt Cliff-Strata Boulders & Arching Strangler-Fig Roots along Marsh Bank
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 20261225
-	for i: int in range(28):
-		var ang: float = (float(i) / 28.0) * TAU
-		var rx: float = POOL_CENTER.x + cos(ang) * (POOL_RADII.x * rng.randf_range(0.86, 1.18))
-		var rz: float = POOL_CENTER.y + sin(ang) * (POOL_RADII.y * rng.randf_range(0.86, 1.20))
-		if absf(rx - trail_center_x(rz)) < 1.8:
+	rng.seed = 20261226
+
+	# 1) Planar-Faceted Volcanic Basalt Boulders (`basalt_cliff_boulder.glb`) WITH real trimesh Jolt collision!
+	for i: int in range(24):
+		var ang: float = (float(i) / 24.0) * TAU
+		var rx: float = POOL_CENTER.x + cos(ang) * (POOL_RADII.x * rng.randf_range(0.88, 1.18))
+		var rz: float = POOL_CENTER.y + sin(ang) * (POOL_RADII.y * rng.randf_range(0.88, 1.20))
+		if absf(rx - trail_center_x(rz)) < 2.2:
 			continue
 		var ry: float = sample_ground_height(rx, rz)
-		var rock := MeshInstance3D.new()
-		var rmesh := SphereMesh.new()
-		rmesh.radial_segments = 7
-		rmesh.rings = 4
-		rmesh.radius = 0.5
-		rmesh.height = 0.85
-		rock.mesh = rmesh
-		rock.material_override = ruin_mat
-		rock.position = Vector3(rx, ry + 0.15, rz)
-		rock.scale = Vector3(rng.randf_range(1.2, 2.8), rng.randf_range(0.7, 1.6), rng.randf_range(1.1, 2.5))
-		rock.rotation = Vector3(rng.randf_range(-0.2, 0.2), rng.randf() * TAU, rng.randf_range(-0.2, 0.2))
-		flora.add_child(rock)
+		var sc := Vector3(rng.randf_range(0.75, 1.55), rng.randf_range(0.65, 1.25), rng.randf_range(0.75, 1.45))
+		_instantiate_glb_with_materials_and_trimesh(
+			flora,
+			"res://assets/models/lookdev/basalt_cliff_boulder.glb",
+			Vector3(rx, ry + 0.12, rz),
+			Vector3(rng.randf_range(-0.15, 0.15), rng.randf() * TAU, rng.randf_range(-0.15, 0.15)),
+			sc,
+			{"*": basalt_mat},
+			true
+		)
 
-	# Gnarled arching strangler-fig roots wading from dry bank into murky water
-	for r_idx: int in range(9):
+	# 2) Gnarled Arching Strangler-Fig Roots with scanned bark PBR + solid capsule colliders
+	for r_idx: int in range(8):
+		var rx: float = -12.0 + float(r_idx) * 1.85
+		var rz: float = -2.8 - sin(float(r_idx)) * 1.4
+		var root_sb := StaticBody3D.new()
+		root_sb.position = Vector3(rx, sample_ground_height(rx, rz) + 0.65, rz)
+		root_sb.rotation = Vector3(0.68, float(r_idx) * 0.45, 0.22)
 		var root_mi := MeshInstance3D.new()
 		var rcyl := CylinderMesh.new()
-		rcyl.top_radius = 0.11
-		rcyl.bottom_radius = 0.24
-		rcyl.height = 4.4
-		rcyl.material = bark_mat
+		rcyl.top_radius = 0.12
+		rcyl.bottom_radius = 0.26
+		rcyl.height = 4.2
 		root_mi.mesh = rcyl
-		var rx: float = -12.5 + float(r_idx) * 1.9
-		var rz: float = -3.0 - sin(float(r_idx)) * 1.6
-		root_mi.position = Vector3(rx, sample_ground_height(rx, rz) + 0.65, rz)
-		root_mi.rotation = Vector3(0.68, float(r_idx) * 0.45, 0.22)
-		flora.add_child(root_mi)
+		root_mi.material_override = bark_mat
+		root_sb.add_child(root_mi)
+		var rcs := CollisionShape3D.new()
+		var rcap := CapsuleShape3D.new()
+		rcap.radius = 0.22
+		rcap.height = 4.0
+		rcs.shape = rcap
+		root_sb.add_child(rcs)
+		flora.add_child(root_sb)
 
-	# Pale hacked machete bamboo stumps beside trail (visual tracking / patrol-paranoia storytelling cue!)
-	var stump_mat := StandardMaterial3D.new()
-	stump_mat.albedo_color = Color(0.64, 0.58, 0.36)
-	stump_mat.roughness = 0.76
-	for s_i: int in range(5):
-		var sz_pos: float = 9.5 + float(s_i) * 0.45
-		var sx_pos: float = trail_center_x(sz_pos) - 1.65 + sin(float(s_i) * 2.1) * 0.35
-		var stump := MeshInstance3D.new()
-		var scyl := CylinderMesh.new()
-		scyl.top_radius = 0.045
-		scyl.bottom_radius = 0.055
-		scyl.height = 0.42 + float(s_i % 3) * 0.11
-		scyl.material = stump_mat
-		stump.mesh = scyl
-		stump.position = Vector3(sx_pos, sample_ground_height(sx_pos, sz_pos) + 0.18, sz_pos)
-		stump.rotation = Vector3(0.08, 0.0, 0.12)
-		flora.add_child(stump)
-
-	# Layer 4: 16 Emergent Buttress-Root Canopy Trees + Horizontal +15m Bough Highways + Foreground Vine Vignette
+	# 3) 28 Welded 5-Fin Buttress Emergent Canopy Trees (`emergent_buttress_tree.glb`) + Northern Ridge Jungle Skyline!
 	var tree_spots: Array[Vector2] = [
-		Vector2(-4.2, 18.5), Vector2(8.4, 19.0),
-		Vector2(-5.5, 11.0), Vector2(8.8, 11.8),
-		Vector2(-6.2, 3.8),  Vector2(6.4, -0.5),
-		Vector2(-14.5, -2.5), Vector2(11.5, -6.5),
-		Vector2(-13.8, -14.5), Vector2(9.2, -15.0),
-		Vector2(-5.2, -21.0), Vector2(5.8, -21.5),
-		Vector2(-18.0, 8.5), Vector2(16.5, 12.0),
+		Vector2(-4.4, 18.5), Vector2(9.2, 19.2),
+		Vector2(-5.6, 11.0), Vector2(9.4, 11.8),
+		Vector2(-6.4, 3.8),  Vector2(6.6, -0.5),
+		Vector2(-14.5, -2.5), Vector2(11.8, -6.5),
+		Vector2(-13.8, -14.5), Vector2(9.4, -15.0),
+		Vector2(-5.2, -21.0), Vector2(6.0, -21.5),
+		Vector2(-18.0, 8.5), Vector2(16.8, 12.0),
 		Vector2(-11.0, -30.0), Vector2(10.5, -31.5),
+		# Distant northern ridge rainforest skyline (covers bare background horizon!)
+		Vector2(-24.0, -38.0), Vector2(-15.5, -39.5), Vector2(-7.5, -41.0),
+		Vector2(1.5, -42.5), Vector2(9.5, -40.0), Vector2(18.5, -38.5),
+		Vector2(-21.0, -50.0), Vector2(-11.5, -52.0), Vector2(-1.0, -54.0),
+		Vector2(8.0, -51.5), Vector2(17.5, -49.5), Vector2(25.0, -45.0),
 	]
-	for t_idx: int in range(tree_spots.size()):
-		var tp: Vector2 = tree_spots[t_idx]
+	var tree_mats := {"leaf": canopy_leaf_mat, "*": bark_mat}
+	for tp: Vector2 in tree_spots:
 		var ty: float = sample_ground_height(tp.x, tp.y)
-		var th: float = rng.randf_range(15.5, 21.5)
-		_spawn_emergent_canopy_tree(flora, Vector3(tp.x, ty, tp.y), th, bark_mat, rng)
+		var s_uni: float = rng.randf_range(0.90, 1.18)
+		var t_inst := _instantiate_glb_with_materials_and_trimesh(
+			flora,
+			"res://assets/models/lookdev/emergent_buttress_tree.glb",
+			Vector3(tp.x, ty, tp.y),
+			Vector3(0.0, rng.randf() * TAU, 0.0),
+			Vector3(s_uni, rng.randf_range(0.92, 1.16), s_uni),
+			tree_mats,
+			false
+		)
+		# Dedicated thick solid Jolt trunk + root-base collider so neither player nor apes ever walk through trees!
+		var tsb := StaticBody3D.new()
+		tsb.collision_layer = 1
+		tsb.collision_mask = 1
+		var tcs := CollisionShape3D.new()
+		var tcyl_s := CylinderShape3D.new()
+		tcyl_s.radius = 0.76
+		tcyl_s.height = 7.0
+		tcs.shape = tcyl_s
+		tcs.position = Vector3(0.0, 3.5, 0.0)
+		tsb.add_child(tcs)
+		t_inst.add_child(tsb)
 
-	# Thick Horizontal Bough Bridges (+13.8m to +15.5m) visually showing AStar3D arboreal Gibbon/Orangutan highways!
+	# 4) Overhead +14.5m Horizontal Bough Highways + ALPHA_SCISSOR Hanging Liana Vine Curtains!
 	var bough_pairs: Array[Array] = [
-		[Vector3(-6.2, 14.2, 3.8), Vector3(6.4, 14.6, -0.5)],
-		[Vector3(-5.5, 14.5, 11.0), Vector3(8.8, 14.8, 11.8)],
+		[Vector3(-6.4, 14.2, 3.8), Vector3(6.6, 14.6, -0.5)],
+		[Vector3(-5.6, 14.5, 11.0), Vector3(9.4, 14.8, 11.8)],
 		[Vector3(-13.8, 14.4, -14.5), Vector3(-5.2, 14.6, -21.0)],
-		[Vector3(6.4, 14.6, -0.5), Vector3(9.2, 15.0, -15.0)],
+		[Vector3(6.6, 14.6, -0.5), Vector3(9.4, 15.0, -15.0)],
 	]
 	for pair: Array in bough_pairs:
 		var a: Vector3 = pair[0]
@@ -616,198 +742,162 @@ func _build_four_layer_jungle_and_canopy_highways() -> void:
 		var limb := MeshInstance3D.new()
 		var lcyl := CylinderMesh.new()
 		lcyl.top_radius = 0.24
-		lcyl.bottom_radius = 0.30
+		lcyl.bottom_radius = 0.32
 		lcyl.height = span
-		lcyl.material = bark_mat
 		limb.mesh = lcyl
+		limb.material_override = bark_mat
 		flora.add_child(limb)
 		limb.global_position = mid
 		var dir: Vector3 = (b - a).normalized()
-		var up_axis := Vector3.UP
-		var rot_axis: Vector3 = up_axis.cross(dir)
+		var rot_axis: Vector3 = Vector3.UP.cross(dir)
 		if rot_axis.length() > 0.001:
-			limb.rotate(rot_axis.normalized(), acos(clampf(up_axis.dot(dir), -1.0, 1.0)))
+			limb.rotate(rot_axis.normalized(), acos(clampf(Vector3.UP.dot(dir), -1.0, 1.0)))
 
-		# Hanging dark vine curtains beneath overhead boughs (frames bright misty viaduct arch!)
+		# Crossed ALPHA_SCISSOR Liana Vine cards hanging from bough bridges!
 		for v_i: int in range(5):
-			var vt: float = 0.15 + float(v_i) * 0.18
-			var vp: Vector3 = a.lerp(b, vt)
-			var vlen: float = rng.randf_range(4.2, 8.2)
-			var vine := MeshInstance3D.new()
-			var vcyl := CylinderMesh.new()
-			vcyl.top_radius = 0.035
-			vcyl.bottom_radius = 0.018
-			vcyl.height = vlen
-			vine.mesh = vcyl
-			vine.material_override = canopy_mat
-			vine.position = vp - Vector3(0.0, vlen * 0.5, 0.0)
-			flora.add_child(vine)
+			var vp: Vector3 = a.lerp(b, 0.14 + float(v_i) * 0.18)
+			var vlen: float = rng.randf_range(4.6, 7.8)
+			for cross_a: float in [0.0, 1.15]:
+				var vcard := MeshInstance3D.new()
+				var vq := QuadMesh.new()
+				vq.size = Vector2(1.45, vlen)
+				vcard.mesh = vq
+				vcard.material_override = vine_mat
+				vcard.position = vp - Vector3(0.0, vlen * 0.5, 0.0)
+				vcard.rotation.y = cross_a + float(v_i) * 0.5
+				flora.add_child(vcard)
 
-	# Dense Bamboo Thicket Stalk Walls flanking outer edges of the slice
-	var bamboo_mat := StandardMaterial3D.new()
-	bamboo_mat.albedo_color = Color(0.20, 0.34, 0.15)
-	bamboo_mat.roughness = 0.42
-	for b_i: int in range(95):
-		var side_sign: float = -1.0 if (b_i % 2 == 0) else 1.0
-		var bz: float = rng.randf_range(-24.0, 22.0)
-		var bx: float = trail_center_x(bz) + side_sign * rng.randf_range(6.2, 15.5)
-		if Vector2((bx - POOL_CENTER.x) / POOL_RADII.x, (bz - POOL_CENTER.y) / POOL_RADII.y).length() < 0.92:
+	# 5) Mid-Layer ALPHA_SCISSOR Tropical Fern Rosettes MultiMesh (1,150 multi-frond shrubs covering roots & floor seams!)
+	var fern_mesh := _make_fern_rosette_card_mesh()
+	var fern_mm := MultiMesh.new()
+	fern_mm.transform_format = MultiMesh.TRANSFORM_3D
+	fern_mm.mesh = fern_mesh
+	var fern_xforms: Array[Transform3D] = []
+	for f_i: int in range(1800):
+		var fx: float = rng.randf_range(-21.0, 18.0)
+		var fz: float = rng.randf_range(-23.0, 22.0)
+		if absf(fx - trail_center_x(fz)) < 1.35:
 			continue
-		if bx > 6.8 and bx < 14.5 and bz > 1.5 and bz < 9.5:
+		if fx > 7.0 and fx < 14.2 and fz > 1.8 and fz < 9.2:
 			continue
-		var by_h: float = sample_ground_height(bx, bz)
-		var bh: float = rng.randf_range(5.5, 9.5)
-		var stalk := MeshInstance3D.new()
-		var bcyl := CylinderMesh.new()
-		bcyl.top_radius = 0.045
-		bcyl.bottom_radius = 0.068
-		bcyl.height = bh
-		bcyl.radial_segments = 6
-		bcyl.material = bamboo_mat
-		stalk.mesh = bcyl
-		stalk.position = Vector3(bx, by_h + bh * 0.5, bz)
-		stalk.rotation = Vector3(rng.randf_range(-0.07, 0.07), 0.0, rng.randf_range(-0.07, 0.07))
-		flora.add_child(stalk)
+		if Vector2(fx - 6.6, fz - 15.2).length() < 2.8:
+			continue
+		var fy: float = sample_ground_height(fx, fz)
+		if fy < WATER_LEVEL_Y + 0.05:
+			continue
+		var f_sc: float = rng.randf_range(0.85, 1.48)
+		var fb := Basis.IDENTITY.rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(f_sc, f_sc, f_sc))
+		fern_xforms.append(Transform3D(fb, Vector3(fx, fy - 0.02, fz)))
+		if fern_xforms.size() >= 1150:
+			break
+	fern_mm.instance_count = fern_xforms.size()
+	for idx_f: int in range(fern_xforms.size()):
+		fern_mm.set_instance_transform(idx_f, fern_xforms[idx_f])
+	var fern_mmi := MultiMeshInstance3D.new()
+	fern_mmi.name = "TropicalFernRosettesMM"
+	fern_mmi.multimesh = fern_mm
+	fern_mmi.material_override = fern_mat
+	flora.add_child(fern_mmi)
 
-	# Layer 3: Eye-Level Tall Grass & Marsh Reeds MultiMesh (2,600 4-segment curved blades, 1.45m - 1.95m!)
-	var blade_mesh := _make_curved_tall_grass_blade_mesh()
+	# 6) Eye-Level ALPHA_SCISSOR Serrated Sawgrass & Tall-Reed MultiMesh (2,400 curved multi-blade tufts, 1.45m - 1.95m!)
+	var grass_card_mesh := _make_curved_alpha_grass_tuft_mesh()
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = blade_mesh
+	mm.mesh = grass_card_mesh
 	var transforms: Array[Transform3D] = []
 	for g_i: int in range(3400):
 		var gx: float = rng.randf_range(-19.5, 16.5)
 		var gz: float = rng.randf_range(-21.0, 21.0)
-		# Keep carved wet-mud footpath center clear so readable trail contrasts against dense tall-grass walls!
 		if absf(gx - trail_center_x(gz)) < 1.25:
 			continue
-		# Keep bunker interior & Forward Camp tent pad clear
-		if gx > 7.1 and gx < 14.2 and gz > 2.0 and gz < 9.0:
+		if gx > 7.0 and gx < 14.2 and gz > 1.8 and gz < 9.2:
 			continue
-		if Vector2(gx - 6.2, gz - 15.5).length() < 2.6:
+		if Vector2(gx - 6.6, gz - 15.2).length() < 2.8:
 			continue
-		# Keep deep marsh center clear (allow reeds along shallow <0.25m marsh rim!)
 		var gy: float = sample_ground_height(gx, gz)
-		if gy < WATER_LEVEL_Y - 0.22:
+		if gy < WATER_LEVEL_Y - 0.20:
 			continue
 		var blade_h: float = rng.randf_range(1.42, 1.96)
-		var blade_w: float = rng.randf_range(0.95, 1.45)
+		var blade_w: float = rng.randf_range(0.85, 1.25)
 		var basis := Basis.IDENTITY.rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(blade_w, blade_h, blade_w))
 		transforms.append(Transform3D(basis, Vector3(gx, gy - 0.03, gz)))
-		if transforms.size() >= 2600:
+		if transforms.size() >= 2400:
 			break
-
 	mm.instance_count = transforms.size()
 	for idx: int in range(transforms.size()):
 		mm.set_instance_transform(idx, transforms[idx])
-
 	var grass_mmi := MultiMeshInstance3D.new()
-	grass_mmi.name = "EyeLevelTallGrassMM"
+	grass_mmi.name = "EyeLevelAlphaGrassMM"
 	grass_mmi.multimesh = mm
 	grass_mmi.material_override = grass_mat
 	flora.add_child(grass_mmi)
 
 
-func _spawn_emergent_canopy_tree(parent: Node3D, base_pos: Vector3, height: float, bark_mat: Material, rng: RandomNumberGenerator) -> void:
-	var tree := Node3D.new()
-	tree.position = base_pos
-	parent.add_child(tree)
-
-	# Tapered trunk
-	var trunk := MeshInstance3D.new()
-	var tcyl := CylinderMesh.new()
-	tcyl.top_radius = 0.28
-	tcyl.bottom_radius = 0.56
-	tcyl.height = height
-	tcyl.radial_segments = 9
-	tcyl.material = bark_mat
-	trunk.mesh = tcyl
-	trunk.position = Vector3(0.0, height * 0.5, 0.0)
-	tree.add_child(trunk)
-
-	# 4 Flared Buttress Root Fins gripping the forest floor
-	for f_i: int in range(4):
-		var fin := MeshInstance3D.new()
-		var fbox := BoxMesh.new()
-		fbox.size = Vector3(0.18, 2.4, 1.45)
-		fbox.material = bark_mat
-		fin.mesh = fbox
-		var ang: float = float(f_i) * PI * 0.5 + rng.randf_range(-0.25, 0.25)
-		fin.position = Vector3(sin(ang) * 0.65, 0.95, cos(ang) * 0.65)
-		fin.rotation = Vector3(-0.38, ang, 0.0)
-		tree.add_child(fin)
-
-	# Multi-lobe chunky sculpted leaf crown (6 irregular lobes leaving crisp dappled sky gaps — zero single-sphere lollipop!)
-	for l_i: int in range(6):
-		var lobe := MeshInstance3D.new()
-		var sp := SphereMesh.new()
-		sp.radial_segments = 8
-		sp.rings = 5
-		sp.radius = 0.5
-		sp.height = 0.72
-		lobe.mesh = sp
-		lobe.material_override = canopy_mat
-		var la: float = (float(l_i) / 6.0) * TAU + rng.randf_range(-0.2, 0.2)
-		var lr: float = 0.0 if l_i == 0 else rng.randf_range(1.8, 3.4)
-		lobe.position = Vector3(cos(la) * lr, height - 0.8 + rng.randf_range(-0.9, 1.2), sin(la) * lr)
-		lobe.scale = Vector3(rng.randf_range(4.2, 6.4), rng.randf_range(2.2, 3.4), rng.randf_range(4.2, 6.4))
-		tree.add_child(lobe)
-
-
-func _make_curved_tall_grass_blade_mesh() -> ArrayMesh:
-	# 4-segment tapered double-sided crossed ribbon tuft (3 blades per cluster for lush volume at low draw cost)
+func _make_fern_rosette_card_mesh() -> ArrayMesh:
+	# 6 arched pinnate ALPHA_SCISSOR fern frond cards radiating from ground crown
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var angles: Array[float] = [0.0, 1.04, 2.09]
-	var offsets: Array[Vector2] = [Vector2(0.0, 0.0), Vector2(0.11, 0.07), Vector2(-0.09, 0.10)]
-	for b: int in range(3):
-		var ang: float = angles[b]
-		var off: Vector2 = offsets[b]
-		var dir_x := Vector3(cos(ang), 0.0, sin(ang))
-		var dir_perp := Vector3(-sin(ang), 0.0, cos(ang))
+	for i: int in range(6):
+		var ang: float = float(i) * (TAU / 6.0) + (0.18 if (i % 2 == 0) else -0.12)
+		var fwd := Vector3(cos(ang), 0.0, sin(ang))
+		var side := Vector3(-sin(ang), 0.0, cos(ang))
+		var w: float = 0.38
+		var p0 := Vector3(0.0, 0.02, 0.0)
+		var p1 := fwd * 0.46 + Vector3(0.0, 0.48, 0.0)
+		var p2 := fwd * 0.96 + Vector3(0.0, 0.24, 0.0)
+		var nrm := Vector3(0.0, 0.92, 0.0)
+
+		for seg: int in range(2):
+			var c_a: Vector3 = p0 if seg == 0 else p1
+			var c_b: Vector3 = p1 if seg == 0 else p2
+			var uv_y0: float = 1.0 if seg == 0 else 0.5
+			var uv_y1: float = 0.5 if seg == 0 else 0.02
+			var a_l: Vector3 = c_a - side * w
+			var a_r: Vector3 = c_a + side * w
+			var b_l: Vector3 = c_b - side * w
+			var b_r: Vector3 = c_b + side * w
+
+			st.set_normal(nrm); st.set_uv(Vector2(0.0, uv_y0)); st.add_vertex(a_l)
+			st.set_normal(nrm); st.set_uv(Vector2(1.0, uv_y0)); st.add_vertex(a_r)
+			st.set_normal(nrm); st.set_uv(Vector2(0.0, uv_y1)); st.add_vertex(b_l)
+			st.set_normal(nrm); st.set_uv(Vector2(1.0, uv_y0)); st.add_vertex(a_r)
+			st.set_normal(nrm); st.set_uv(Vector2(1.0, uv_y1)); st.add_vertex(b_r)
+			st.set_normal(nrm); st.set_uv(Vector2(0.0, uv_y1)); st.add_vertex(b_l)
+	return st.commit()
+
+
+func _make_curved_alpha_grass_tuft_mesh() -> ArrayMesh:
+	# 2 crossed 4-segment curved ALPHA_SCISSOR sawgrass fan cards (26 sharp veined blades per cluster!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for c: int in range(2):
+		var ang: float = float(c) * (PI * 0.5) + 0.25
+		var side := Vector3(cos(ang), 0.0, sin(ang))
+		var perp := Vector3(-sin(ang), 0.0, cos(ang))
+		var half_w: float = 0.44
 		var segs: int = 4
 		for s: int in range(segs):
 			var t0: float = float(s) / float(segs)
 			var t1: float = float(s + 1) / float(segs)
-			var w0: float = lerpf(0.055, 0.006, t0)
-			var w1: float = lerpf(0.055, 0.006, t1)
-			var arch0: float = t0 * t0 * 0.18
-			var arch1: float = t1 * t1 * 0.18
-			var c0 := Vector3(off.x, t0, off.y) + dir_perp * arch0
-			var c1 := Vector3(off.x, t1, off.y) + dir_perp * arch1
-			var nrm: Vector3 = (dir_perp - Vector3(0.0, 0.25, 0.0)).normalized()
+			var c0: Vector3 = Vector3(0.0, t0, 0.0) + perp * (t0 * t0 * 0.14)
+			var c1: Vector3 = Vector3(0.0, t1, 0.0) + perp * (t1 * t1 * 0.14)
+			var nrm: Vector3 = (perp + Vector3(0.0, 0.55, 0.0)).normalized()
 
-			var p00: Vector3 = c0 - dir_x * w0
-			var p10: Vector3 = c0 + dir_x * w0
-			var p01: Vector3 = c1 - dir_x * w1
-			var p11: Vector3 = c1 + dir_x * w1
+			var p00: Vector3 = c0 - side * half_w
+			var p10: Vector3 = c0 + side * half_w
+			var p01: Vector3 = c1 - side * half_w
+			var p11: Vector3 = c1 + side * half_w
 
-			# UV.y = 1.0 at root (t=0) -> 0.0 at tip (t=1) so `1.0 - UV.y` = height fraction!
-			st.set_normal(nrm)
-			st.set_uv(Vector2(0.0, 1.0 - t0))
-			st.add_vertex(p00)
-			st.set_normal(nrm)
-			st.set_uv(Vector2(1.0, 1.0 - t0))
-			st.add_vertex(p10)
-			st.set_normal(nrm)
-			st.set_uv(Vector2(0.0, 1.0 - t1))
-			st.add_vertex(p01)
-
-			st.set_normal(nrm)
-			st.set_uv(Vector2(1.0, 1.0 - t0))
-			st.add_vertex(p10)
-			st.set_normal(nrm)
-			st.set_uv(Vector2(1.0, 1.0 - t1))
-			st.add_vertex(p11)
-			st.set_normal(nrm)
-			st.set_uv(Vector2(0.0, 1.0 - t1))
-			st.add_vertex(p01)
-
+			st.set_normal(nrm); st.set_uv(Vector2(0.02, 1.0 - t0)); st.add_vertex(p00)
+			st.set_normal(nrm); st.set_uv(Vector2(0.98, 1.0 - t0)); st.add_vertex(p10)
+			st.set_normal(nrm); st.set_uv(Vector2(0.02, 1.0 - t1)); st.add_vertex(p01)
+			st.set_normal(nrm); st.set_uv(Vector2(0.98, 1.0 - t0)); st.add_vertex(p10)
+			st.set_normal(nrm); st.set_uv(Vector2(0.98, 1.0 - t1)); st.add_vertex(p11)
+			st.set_normal(nrm); st.set_uv(Vector2(0.02, 1.0 - t1)); st.add_vertex(p01)
 	return st.commit()
 
 
 func _build_living_air_particles_and_sunbeams() -> void:
-	# Soft Fresnel-faded Volumetric God-Ray Shafts (zero hard cylinder edges!)
 	var beam_mat := ShaderMaterial.new()
 	beam_mat.shader = load("res://shaders/lookdev_godray_shaft.gdshader") as Shader
 
@@ -832,7 +922,6 @@ func _build_living_air_particles_and_sunbeams() -> void:
 		add_child(bmi)
 		_sunbeam_meshes.append(bmi)
 
-	# 1) Drifting Pollen / Dust Motes strictly inside the Sun-Shaft Zones
 	_pollen_particles = CPUParticles3D.new()
 	_pollen_particles.amount = 64
 	_pollen_particles.lifetime = 5.5
@@ -844,7 +933,7 @@ func _build_living_air_particles_and_sunbeams() -> void:
 	_pollen_particles.initial_velocity_min = 0.08
 	_pollen_particles.initial_velocity_max = 0.24
 	var mote_mesh := QuadMesh.new()
-	mote_mesh.size = Vector2(0.035, 0.035)
+	mote_mesh.size = Vector2(0.032, 0.032)
 	var mote_mat := StandardMaterial3D.new()
 	mote_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mote_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
@@ -855,9 +944,8 @@ func _build_living_air_particles_and_sunbeams() -> void:
 	_pollen_particles.mesh = mote_mesh
 	add_child(_pollen_particles)
 
-	# 2) Post-Rain Marsh Steam / Ground Humidity Wisps (soft radial circle shader — zero square corners!)
 	_steam_particles = CPUParticles3D.new()
-	_steam_particles.amount = 20
+	_steam_particles.amount = 18
 	_steam_particles.lifetime = 5.5
 	_steam_particles.preprocess = 2.5
 	_steam_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
@@ -872,7 +960,6 @@ func _build_living_air_particles_and_sunbeams() -> void:
 	_steam_particles.mesh = steam_quad
 	add_child(_steam_particles)
 
-	# 3) Soft Angled Tropical Rain Streaks (velocity-aligned slant — zero rigid vertical white sticks!)
 	_rain_particles = CPUParticles3D.new()
 	_rain_particles.amount = 460
 	_rain_particles.lifetime = 0.80
@@ -897,7 +984,10 @@ func _build_living_air_particles_and_sunbeams() -> void:
 	_rain_particles.mesh = rain_ribbon
 	add_child(_rain_particles)
 
-	# 4) Overhead Gibbon Branch-Landing Falling Leaf Shower
+	var leaf_quad := QuadMesh.new()
+	leaf_quad.size = Vector2(0.28, 0.28)
+	leaf_quad.material = canopy_leaf_mat
+
 	_falling_leaves_particles = CPUParticles3D.new()
 	_falling_leaves_particles.amount = 22
 	_falling_leaves_particles.lifetime = 3.2
@@ -909,17 +999,9 @@ func _build_living_air_particles_and_sunbeams() -> void:
 	_falling_leaves_particles.gravity = Vector3(0.45, -1.85, 0.25)
 	_falling_leaves_particles.initial_velocity_min = 0.4
 	_falling_leaves_particles.initial_velocity_max = 1.4
-	var leaf_quad := QuadMesh.new()
-	leaf_quad.size = Vector2(0.16, 0.09)
-	var lf_mat := StandardMaterial3D.new()
-	lf_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	lf_mat.albedo_color = Color(0.36, 0.56, 0.20)
-	lf_mat.roughness = 0.55
-	leaf_quad.material = lf_mat
 	_falling_leaves_particles.mesh = leaf_quad
 	add_child(_falling_leaves_particles)
 
-	# 5) Ballistic Brush Leaf-Shred Burst on [LMB] Fire
 	_leaf_shred_particles = CPUParticles3D.new()
 	_leaf_shred_particles.amount = 24
 	_leaf_shred_particles.lifetime = 1.1
@@ -935,62 +1017,88 @@ func _build_living_air_particles_and_sunbeams() -> void:
 	add_child(_leaf_shred_particles)
 
 
-func _build_simulation_primates() -> void:
+func _build_collision_primates() -> void:
 	var profiles: Dictionary = SpeciesRegistry.load_all_profiles()
 
-	# 1) Stalking Common Chimpanzee weaving through 1.75m tall grass (parts physical wake ahead of body!)
-	var chimp_res := _spawn_styled_primate(profiles["common_chimpanzee"] as SpeciesProfile, "common_chimpanzee", false, false, 1.0)
-	_stalker_ape = chimp_res["root"] as Node3D
+	# 1) Real CharacterBody3D Stalking Common Chimpanzee (obstacle-steering + trimesh floor raycast!)
+	var chimp_res := _spawn_styled_primate(profiles["common_chimpanzee"] as SpeciesProfile, "common_chimpanzee", false, false, 1.0, true)
+	_stalker_ape = chimp_res["root"] as CharacterBody3D
 	_stalker_rig = chimp_res["rig"] as ProceduralPrimateRig
 	_stalker_eye_mats = chimp_res["eyes"] as Array[ShaderMaterial]
-	var sx: float = 0.6
-	var sz: float = 3.2
-	_stalker_ape.position = Vector3(sx, sample_ground_height(sx, sz), sz)
+	_stalker_waypoints = [
+		Vector3(trail_center_x(1.5) - 2.3, 0.0, 1.5),
+		Vector3(trail_center_x(5.0) - 2.5, 0.0, 5.0),
+		Vector3(trail_center_x(8.6) - 2.2, 0.0, 8.6),
+		Vector3(trail_center_x(5.2) - 3.2, 0.0, 5.2),
+	]
+	var sp0: Vector3 = _stalker_waypoints[1]
+	_stalker_ape.position = Vector3(sp0.x, sample_ground_height(sp0.x, sp0.z) + 0.05, sp0.z)
 
-	# 2) Wading Marsh Bonobo generating concentric ripples in murky pool
-	var bonobo_res := _spawn_styled_primate(profiles["bonobo"] as SpeciesProfile, "bonobo", false, false, 1.0)
-	_wader_ape = bonobo_res["root"] as Node3D
+	# 2) Real CharacterBody3D Wading Marsh Bonobo (never clips beneath marsh bed or into viaduct piers!)
+	var bonobo_res := _spawn_styled_primate(profiles["bonobo"] as SpeciesProfile, "bonobo", false, false, 1.0, true)
+	_wader_ape = bonobo_res["root"] as CharacterBody3D
 	_wader_rig = bonobo_res["rig"] as ProceduralPrimateRig
-	_wader_ape.position = Vector3(-4.2, WATER_LEVEL_Y - 0.36, -7.8)
-	_wader_ape.rotation.y = 0.55
+	_wader_waypoints = [
+		Vector3(-4.2, 0.0, -7.2),
+		Vector3(-5.8, 0.0, -9.4),
+		Vector3(-4.0, 0.0, -11.4),
+		Vector3(-2.6, 0.0, -8.8),
+	]
+	var wp0: Vector3 = _wader_waypoints[0]
+	_wader_ape.position = Vector3(wp0.x, maxf(sample_ground_height(wp0.x, wp0.z), WATER_LEVEL_Y - 0.42), wp0.z)
 
-	# 3) Overhead +14.5m Bough Highway White-Cheeked Gibbon (triggers branch shudder + leaf shower!)
-	var gibbon_res := _spawn_styled_primate(profiles["white_cheeked_gibbon"] as SpeciesProfile, "white_cheeked_gibbon", true, false, 1.0)
+	# 3) Overhead +14.5m Bough Highway White-Cheeked Gibbon
+	var gibbon_res := _spawn_styled_primate(profiles["white_cheeked_gibbon"] as SpeciesProfile, "white_cheeked_gibbon", true, false, 1.0, false)
 	_canopy_gibbon = gibbon_res["root"] as Node3D
 	_canopy_gibbon_rig = gibbon_res["rig"] as ProceduralPrimateRig
 	_canopy_gibbon.position = Vector3(-1.2, 14.35, 1.8)
 	_canopy_gibbon.rotation.y = 0.25
 
-	# 4) Distant 60m Northern Ridge Orangutan Silhouette (proves 60m mist/rim readability)
-	var ridge_res := _spawn_styled_primate(profiles["bornean_orangutan"] as SpeciesProfile, "bornean_orangutan", true, false, 1.0)
+	# 4) Distant 60m Northern Ridge Orangutan Silhouette
+	var ridge_res := _spawn_styled_primate(profiles["bornean_orangutan"] as SpeciesProfile, "bornean_orangutan", true, false, 1.0, false)
 	_ridge_ape = ridge_res["root"] as Node3D
 	_ridge_ape.position = Vector3(-3.5, sample_ground_height(-3.5, -45.0), -45.0)
 
-	# 5) Act III Thermal Comparison Pair on Clear Trail/Arch Clearing (unobstructed side-by-side read!):
-	#    Right: Mud-coated Tapanuli Orangutan (`thermal_mask = 0.05` -> blends cold slate in Thermal!)
-	#    Left: Huddled Sanctuary Mother & Infant (`thermal_mask = 1.0` -> warm core-to-limb ember!)
-	var tap_res := _spawn_styled_primate(profiles["tapanuli_orangutan"] as SpeciesProfile, "tapanuli_orangutan", false, false, 0.05)
+	# 5) Act III Thermal Comparison Pair on Clear Trail/Arch Clearing
+	var tap_res := _spawn_styled_primate(profiles["tapanuli_orangutan"] as SpeciesProfile, "tapanuli_orangutan", false, false, 0.05, true)
 	_tapanuli_mud_ape = tap_res["root"] as Node3D
 	var tap_x: float = trail_center_x(-7.4) + 1.05
 	_tapanuli_mud_ape.position = Vector3(tap_x, sample_ground_height(tap_x, -7.4), -7.4)
 	_tapanuli_mud_ape.rotation.y = -0.25
 
 	var mom_x: float = trail_center_x(-7.6) - 0.75
-	var mom_res := _spawn_styled_primate(profiles["common_chimpanzee"] as SpeciesProfile, "common_chimpanzee", false, true, 1.0)
+	var mom_res := _spawn_styled_primate(profiles["common_chimpanzee"] as SpeciesProfile, "common_chimpanzee", false, true, 1.0, false)
 	_sanctuary_mother_ape = mom_res["root"] as Node3D
-	_sanctuary_mother_ape.position = Vector3(mom_x, sample_ground_height(mom_x, -7.6) - 0.12, -7.6)
+	_sanctuary_mother_ape.position = Vector3(mom_x, sample_ground_height(mom_x, -7.6) - 0.10, -7.6)
 	_sanctuary_mother_ape.rotation = Vector3(0.24, 0.20, 0.0)
 
-	var inf_res := _spawn_styled_primate(profiles["bonobo"] as SpeciesProfile, "bonobo", false, false, 1.0)
+	var inf_res := _spawn_styled_primate(profiles["bonobo"] as SpeciesProfile, "bonobo", false, false, 1.0, false)
 	_sanctuary_infant_ape = inf_res["root"] as Node3D
 	_sanctuary_infant_ape.scale = Vector3.ONE * 0.46
 	_sanctuary_infant_ape.position = Vector3(mom_x + 0.12, sample_ground_height(mom_x, -7.6) + 0.10, -7.30)
 	_sanctuary_infant_ape.rotation = Vector3(-0.20, -2.7, 0.0)
 
 
-func _spawn_styled_primate(profile: SpeciesProfile, species_id: String, is_alpha: bool, is_wounded: bool, t_mask: float) -> Dictionary:
-	var root := Node3D.new()
+func _spawn_styled_primate(profile: SpeciesProfile, species_id: String, is_alpha: bool, is_wounded: bool, t_mask: float, use_physics_body: bool) -> Dictionary:
+	var root: Node3D = null
+	if use_physics_body:
+		var cb := CharacterBody3D.new()
+		cb.collision_layer = 1
+		cb.collision_mask = 1
+		cb.floor_max_angle = deg_to_rad(52.0)
+		cb.floor_snap_length = 0.25
+		var cs := CollisionShape3D.new()
+		var cap := CapsuleShape3D.new()
+		cap.radius = 0.34
+		cap.height = maxf(0.95, profile.greybox_scale.y * 0.92)
+		cs.shape = cap
+		cs.position = Vector3(0.0, cap.height * 0.5, 0.0)
+		cb.add_child(cs)
+		root = cb
+	else:
+		root = Node3D.new()
 	add_child(root)
+
 	var rig := ProceduralPrimateRig.new()
 	root.add_child(rig)
 	rig.build_for_species(profile, species_id, is_alpha, false, is_wounded)
@@ -1022,7 +1130,6 @@ func _apply_primate_shaders_recursive(node: Node, coat_mat: ShaderMaterial, coat
 				_primate_eye_mats.append(eye_mat)
 				eye_list.append(eye_mat)
 			elif sm.albedo_color.r > 0.85 and sm.albedo_color.g > 0.82:
-				# Gauze bandage also needs coat/thermal response so Thermal mode doesn't leave an unshaded cylinder
 				var gauze_coat := coat_mat.duplicate() as ShaderMaterial
 				gauze_coat.set_shader_parameter("base_coat_color", Color(0.86, 0.83, 0.76))
 				mi.material_override = gauze_coat
@@ -1033,27 +1140,40 @@ func _apply_primate_shaders_recursive(node: Node, coat_mat: ShaderMaterial, coat
 		_apply_primate_shaders_recursive(ch, coat_mat, coat_shader, t_mask, eye_list)
 
 
-func _build_player_camera_and_world_coupled_viewmodel() -> void:
-	player_rig = Node3D.new()
-	player_rig.name = "LookDevPlayer"
+func _build_character_player_and_glb_rifle() -> void:
+	# Real Jolt CharacterBody3D Player — respects all concrete walls, boulders, trunks, and closed tent walls!
+	player_body = CharacterBody3D.new()
+	player_body.name = "LookDevPlayerBody"
+	player_body.collision_layer = 1
+	player_body.collision_mask = 1
+	player_body.floor_max_angle = deg_to_rad(50.0)
+	player_body.floor_snap_length = 0.25
+
 	var start_z: float = 15.8
 	var start_x: float = trail_center_x(start_z)
-	player_rig.position = Vector3(start_x, sample_ground_height(start_x, start_z), start_z)
-	add_child(player_rig)
+	player_body.position = Vector3(start_x, sample_ground_height(start_x, start_z) + 0.05, start_z)
+	add_child(player_body)
+
+	player_col_shape = CapsuleShape3D.new()
+	player_col_shape.radius = 0.36
+	player_col_shape.height = 1.72
+	player_col_node = CollisionShape3D.new()
+	player_col_node.shape = player_col_shape
+	player_col_node.position = Vector3(0.0, 0.86, 0.0)
+	player_body.add_child(player_col_node)
 
 	player_cam = Camera3D.new()
 	player_cam.fov = 72.0
-	player_cam.near = 0.06
+	player_cam.near = 0.05
 	player_cam.far = 260.0
-	player_cam.position = Vector3(0.0, 1.68, 0.0)
+	player_cam.position = Vector3(0.0, 1.66, 0.0)
 	player_cam.current = true
-	player_rig.add_child(player_cam)
+	player_body.add_child(player_cam)
 
-	# Authentic Forward+ Volumetric Humid Flashlight Cone (no fake hard cylinder mesh!)
 	flashlight_spot = SpotLight3D.new()
 	flashlight_spot.light_color = Color(0.96, 0.94, 0.86)
 	flashlight_spot.light_energy = 4.6
-	flashlight_spot.light_volumetric_fog_energy = 3.8
+	flashlight_spot.light_volumetric_fog_energy = 3.6
 	flashlight_spot.spot_range = 32.0
 	flashlight_spot.spot_angle = 24.0
 	flashlight_spot.spot_attenuation = 1.25
@@ -1062,43 +1182,25 @@ func _build_player_camera_and_world_coupled_viewmodel() -> void:
 	flashlight_spot.visible = false
 	player_cam.add_child(flashlight_spot)
 
-	# World-Coupled First-Person Rifle & Tactical Carbon Gloves (receives canopy dapple & rain wetness!)
+	# Hero 3,500-tri Blender `.glb` Tactical Marksman Rifle + Articulated Carbon-Glove Support Hand!
 	viewmodel_root = Node3D.new()
-	viewmodel_root.position = Vector3(0.23, -0.21, -0.43)
+	viewmodel_root.position = Vector3(0.22, -0.21, -0.38)
 	player_cam.add_child(viewmodel_root)
 
-	_add_vm_box(viewmodel_root, Vector3(0.052, 0.068, 0.36), viewmodel_metal_mat, Vector3(0.0, 0.0, -0.04))
-	_add_vm_box(viewmodel_root, Vector3(0.044, 0.072, 0.26), viewmodel_stock_mat, Vector3(0.0, -0.025, 0.22))
-	_add_vm_box(viewmodel_root, Vector3(0.044, 0.042, 0.24), viewmodel_stock_mat, Vector3(0.0, 0.005, -0.27))
-	_add_vm_cyl(viewmodel_root, 0.014, 0.50, viewmodel_metal_mat, Vector3(0.0, 0.024, -0.43))
-	_add_vm_cyl(viewmodel_root, 0.021, 0.20, viewmodel_metal_mat, Vector3(0.0, 0.070, -0.05))
-	# Carbon-weave gloved support forearm & hand (`Crysis 3` 50:27 micro-specular fidelity anchor)
-	_add_vm_box(viewmodel_root, Vector3(0.072, 0.065, 0.26), viewmodel_glove_mat, Vector3(-0.045, -0.055, -0.18), Vector3(0.18, 0.22, -0.15))
-	_add_vm_box(viewmodel_root, Vector3(0.068, 0.062, 0.11), viewmodel_glove_mat, Vector3(-0.005, -0.026, -0.28))
+	var lens_mat := StandardMaterial3D.new()
+	lens_mat.albedo_color = Color(0.06, 0.24, 0.30)
+	lens_mat.metallic = 0.92
+	lens_mat.roughness = 0.06
 
-
-func _add_vm_box(parent: Node3D, sz: Vector3, mat: Material, pos: Vector3, rot: Vector3 = Vector3.ZERO) -> void:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = sz
-	mi.mesh = bm
-	mi.material_override = mat
-	mi.position = pos
-	mi.rotation = rot
-	parent.add_child(mi)
-
-
-func _add_vm_cyl(parent: Node3D, rad: float, len_z: float, mat: Material, pos: Vector3) -> void:
-	var mi := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = rad
-	cyl.bottom_radius = rad
-	cyl.height = len_z
-	mi.mesh = cyl
-	mi.material_override = mat
-	mi.rotation_degrees.x = 90.0
-	mi.position = pos
-	parent.add_child(mi)
+	_instantiate_glb_with_materials_and_trimesh(
+		viewmodel_root,
+		"res://assets/models/lookdev/hero_tactical_rifle.glb",
+		Vector3.ZERO,
+		Vector3.ZERO,
+		Vector3.ONE,
+		{"stock": viewmodel_stock_mat, "glove": viewmodel_glove_mat, "lens": lens_mat, "*": viewmodel_metal_mat},
+		false
+	)
 
 
 func _build_minimal_visor_hud() -> void:
@@ -1140,7 +1242,7 @@ func _build_minimal_visor_hud() -> void:
 	_telemetry_label.add_theme_font_size_override("font_size", 14)
 	_telemetry_label.add_theme_color_override("font_color", Color(0.76, 0.88, 0.86, 0.88))
 	_telemetry_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.75))
-	_telemetry_label.text = "[1] Day  [2] Rain  [3] Golden Dusk  [4] Night+Flashlight  [5] Act III Thermal  |  [WASD] Move  [C] Tall-Grass Crouch  [L] Lamp  [B] Rangefinder  [LMB] Brush Shot"
+	_telemetry_label.text = "[1] Day  [2] Rain  [3] Golden Dusk  [4] Night+Flashlight  [5] Act III Thermal  |  [WASD] Jolt Walk  [C] Crouch  [L] Lamp  [B] Range  [LMB] Brush Shot"
 	hud.add_child(_telemetry_label)
 
 	_rangefinder_label = Label.new()
@@ -1158,17 +1260,18 @@ func apply_preset(mode: int) -> void:
 
 	var sun_rot := Vector3(-46.0, 26.0, 0.0)
 	var sun_col := Color(1.0, 0.95, 0.84)
-	var sun_e: float = 1.65
-	var amb_col := Color(0.20, 0.28, 0.24)
-	var amb_e: float = 0.62
-	var fog_col := Color(0.36, 0.48, 0.44)
-	var fog_d: float = 0.0085
-	var vfog_d: float = 0.014
-	var dapple_s: float = 0.44
+	var sun_e: float = 1.95
+	var amb_col := Color(0.14, 0.22, 0.17)
+	var amb_e: float = 0.52
+	var fog_col := Color(0.32, 0.44, 0.40)
+	var fog_begin: float = 34.0
+	var fog_end: float = 148.0
+	var vfog_d: float = 0.0055
+	var dapple_s: float = 0.46
 	var rim_col := Color(0.91, 0.66, 0.34)
 	var rim_str: float = 0.25
-	var visor_col := Color(0.29, 0.86, 0.78, 0.78) # Cyan (#4ADBC8)
-	var mode_title := "LOOK-DEV 50m [1/5] — SUNLIT DAY (Crysis 3 4-Layer Canopy + Tall-Grass Wakes)"
+	var visor_col := Color(0.29, 0.86, 0.78, 0.78)
+	var mode_title := "LOOK-DEV 50m v2 [1/5] — SUNLIT DAY (Scanned CC0 PBR + Blender .glb Kit + ALPHA_SCISSOR Leaf Shadows)"
 
 	_weather_wetness = 0.26
 	_rain_particles.emitting = false
@@ -1181,71 +1284,73 @@ func apply_preset(mode: int) -> void:
 
 	match mode:
 		PresetMode.SUNLIT_DAY:
-			sky_mat.sky_top_color = Color(0.14, 0.36, 0.58)
-			sky_mat.sky_horizon_color = Color(0.52, 0.66, 0.60)
-			sky_mat.ground_horizon_color = Color(0.20, 0.28, 0.22)
-			sky_mat.energy_multiplier = 1.05
+			sky_mat.sky_top_color = Color(0.11, 0.32, 0.54)
+			sky_mat.sky_horizon_color = Color(0.46, 0.60, 0.55)
+			sky_mat.ground_horizon_color = Color(0.16, 0.24, 0.18)
+			sky_mat.energy_multiplier = 1.0
 			for bm: MeshInstance3D in _sunbeam_meshes:
 				bm.visible = true
 
 		PresetMode.HEAVY_RAIN:
-			mode_title = "LOOK-DEV 50m [2/5] — TROPICAL DOWNPOUR (Wet PBR Puddles, Gun Sheen & Water Ripples)"
+			mode_title = "LOOK-DEV 50m v2 [2/5] — TROPICAL DOWNPOUR (Wet Scanned Mud/Concrete PBR & Slanted Rain)"
 			_weather_wetness = 0.96
 			_rain_particles.emitting = true
-			_pollen_particles.emitting = false
 			sun_rot = Vector3(-55.0, 24.0, 0.0)
-			sun_col = Color(0.66, 0.74, 0.80)
-			sun_e = 0.68
-			amb_col = Color(0.16, 0.22, 0.24)
-			amb_e = 0.52
-			fog_col = Color(0.22, 0.28, 0.30)
-			fog_d = 0.017
-			vfog_d = 0.024
-			dapple_s = 0.12
+			sun_col = Color(0.64, 0.74, 0.82)
+			sun_e = 0.78
+			amb_col = Color(0.14, 0.20, 0.22)
+			amb_e = 0.50
+			fog_col = Color(0.20, 0.26, 0.28)
+			fog_begin = 18.0
+			fog_end = 92.0
+			vfog_d = 0.014
+			dapple_s = 0.10
 			rim_col = Color(0.42, 0.64, 0.74)
 			rim_str = 0.28
-			visor_col = Color(0.90, 0.60, 0.17, 0.82) # Amber (#E59A2B)
-			sky_mat.sky_top_color = Color(0.12, 0.16, 0.20)
-			sky_mat.sky_horizon_color = Color(0.24, 0.29, 0.32)
-			sky_mat.ground_horizon_color = Color(0.12, 0.16, 0.16)
+			visor_col = Color(0.90, 0.60, 0.17, 0.82)
+			sky_mat.sky_top_color = Color(0.10, 0.14, 0.18)
+			sky_mat.sky_horizon_color = Color(0.22, 0.27, 0.30)
+			sky_mat.ground_horizon_color = Color(0.10, 0.14, 0.14)
 			sky_mat.energy_multiplier = 0.62
 			for bm: MeshInstance3D in _sunbeam_meshes:
 				bm.visible = false
 
 		PresetMode.GOLDEN_DUSK:
-			mode_title = "LOOK-DEV 50m [3/5] — GOLDEN DUSK (+15m Canopy Highways, Branch Shudder & KPDH Warm Rim)"
+			mode_title = "LOOK-DEV 50m v2 [3/5] — GOLDEN DUSK (Alpha-Cutout Canopy Crown Silhouettes & Warm KPDH Rim)"
 			_weather_wetness = 0.42
 			sun_rot = Vector3(-16.0, 14.0, 0.0)
 			sun_col = Color(1.0, 0.58, 0.26)
-			sun_e = 1.42
-			amb_col = Color(0.22, 0.18, 0.24)
-			amb_e = 0.48
-			fog_col = Color(0.62, 0.40, 0.25)
-			fog_d = 0.012
-			vfog_d = 0.020
+			sun_e = 1.65
+			amb_col = Color(0.20, 0.16, 0.22)
+			amb_e = 0.46
+			fog_col = Color(0.58, 0.38, 0.24)
+			fog_begin = 24.0
+			fog_end = 115.0
+			vfog_d = 0.011
 			dapple_s = 0.38
 			rim_col = Color(0.96, 0.62, 0.28)
 			rim_str = 0.32
 			visor_col = Color(0.90, 0.60, 0.17, 0.82)
-			sky_mat.sky_top_color = Color(0.18, 0.14, 0.28)
-			sky_mat.sky_horizon_color = Color(0.82, 0.44, 0.22)
-			sky_mat.ground_horizon_color = Color(0.22, 0.16, 0.14)
+			sky_mat.sky_top_color = Color(0.16, 0.12, 0.26)
+			sky_mat.sky_horizon_color = Color(0.80, 0.42, 0.20)
+			sky_mat.ground_horizon_color = Color(0.20, 0.14, 0.12)
 			sky_mat.energy_multiplier = 0.88
 			for bm: MeshInstance3D in _sunbeam_meshes:
 				bm.visible = true
 
 		PresetMode.BLACKOUT_NIGHT:
-			mode_title = "LOOK-DEV 50m [4/5] — BLACKOUT NIGHT (#101417 Floor, Volumetric Lamp, Tapetum Glint & Camp Lightboat)"
+			mode_title = "LOOK-DEV 50m v2 [4/5] — BLACKOUT NIGHT (Volumetric Lamp, Tapetum Glint & Walkable Cloth Tent)"
 			_weather_wetness = 0.55
 			flashlight_spot.visible = true
 			sun_rot = Vector3(-38.0, -28.0, 0.0)
 			sun_col = Color(0.38, 0.52, 0.76)
-			sun_e = 0.16
+			sun_e = 0.18
 			amb_col = Color(0.08, 0.11, 0.15)
 			amb_e = 0.26
 			fog_col = Color(0.04, 0.06, 0.09)
-			fog_d = 0.014
-			vfog_d = 0.022
+			fog_begin = 22.0
+			fog_end = 96.0
+			vfog_d = 0.014
 			dapple_s = 0.08
 			rim_col = Color(0.36, 0.54, 0.68)
 			rim_str = 0.20
@@ -1258,18 +1363,17 @@ func apply_preset(mode: int) -> void:
 				bm.visible = false
 
 		PresetMode.ACT3_THERMAL:
-			mode_title = "LOOK-DEV 50m [5/5] — ACT III THERMAL OPTICS (Tapanuli Cold-Mud Camo vs Sanctuary Mother/Infant Ember)"
-			_pollen_particles.emitting = false
-			_steam_particles.emitting = false
+			mode_title = "LOOK-DEV 50m v2 [5/5] — ACT III THERMAL OPTICS (Tapanuli Cold-Mud Camo vs Sanctuary Mother/Infant)"
 			sun_e = 0.35
 			sun_col = Color(0.35, 0.50, 0.85)
 			amb_col = Color(0.06, 0.10, 0.22)
 			amb_e = 0.55
 			fog_col = Color(0.035, 0.065, 0.16)
-			fog_d = 0.012
-			vfog_d = 0.010
+			fog_begin = 28.0
+			fog_end = 110.0
+			vfog_d = 0.006
 			dapple_s = 0.0
-			visor_col = Color(0.78, 0.20, 0.17, 0.90) # Crimson (#C8332B — POPULATION ERADICATION %)
+			visor_col = Color(0.78, 0.20, 0.17, 0.90)
 			sky_mat.sky_top_color = Color(0.02, 0.04, 0.10)
 			sky_mat.sky_horizon_color = Color(0.05, 0.09, 0.20)
 			sky_mat.ground_horizon_color = Color(0.03, 0.05, 0.12)
@@ -1283,23 +1387,27 @@ func apply_preset(mode: int) -> void:
 	env.ambient_light_color = amb_col
 	env.ambient_light_energy = amb_e
 	env.fog_light_color = fog_col
-	env.fog_density = fog_d
+	env.fog_depth_begin = fog_begin
+	env.fog_depth_end = fog_end
 	if env.volumetric_fog_enabled:
 		env.volumetric_fog_density = vfog_d
-		env.volumetric_fog_albedo = fog_col.lightened(0.25)
+		env.volumetric_fog_albedo = fog_col.lightened(0.20)
 
 	var sun_forward: Vector3 = -sun_light.global_transform.basis.z
 	var t_flag: float = 1.0 if _thermal_active else 0.0
-	for mat: ShaderMaterial in [terrain_mat, grass_mat, ruin_mat, water_mat, canopy_mat]:
+	for mat: ShaderMaterial in [terrain_mat, grass_mat, ruin_mat, rebar_mat, basalt_mat, bark_mat, tent_cloth_mat, canopy_leaf_mat, fern_mat, vine_mat, water_mat]:
 		mat.set_shader_parameter("weather_wetness", _weather_wetness)
 		mat.set_shader_parameter("thermal_mode", t_flag)
+
 	terrain_mat.set_shader_parameter("sun_dir_world", sun_forward)
 	terrain_mat.set_shader_parameter("dapple_strength", dapple_s)
 	grass_mat.set_shader_parameter("sun_dir_world", sun_forward)
 	grass_mat.set_shader_parameter("dapple_strength", dapple_s * 0.85)
-	grass_mat.set_shader_parameter("wind_strength", 0.58 if mode == PresetMode.HEAVY_RAIN else 0.34)
-	ruin_mat.set_shader_parameter("dapple_strength", dapple_s * 0.8)
-	canopy_mat.set_shader_parameter("sun_dir_world", sun_forward)
+	grass_mat.set_shader_parameter("wind_strength", 0.56 if mode == PresetMode.HEAVY_RAIN else 0.34)
+	ruin_mat.set_shader_parameter("dapple_strength", dapple_s * 0.80)
+	basalt_mat.set_shader_parameter("dapple_strength", dapple_s * 0.80)
+	for bmat: ShaderMaterial in [canopy_leaf_mat, fern_mat, vine_mat]:
+		bmat.set_shader_parameter("sun_dir_world", sun_forward)
 
 	for vm: ShaderMaterial in [viewmodel_metal_mat, viewmodel_stock_mat, viewmodel_glove_mat]:
 		vm.set_shader_parameter("weather_wetness", _weather_wetness)
@@ -1342,6 +1450,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				apply_preset(PresetMode.SUNLIT_DAY if _thermal_active else PresetMode.ACT3_THERMAL)
 			KEY_C:
 				_crouched = not _crouched
+				player_col_shape.height = 1.02 if _crouched else 1.72
+				player_col_node.position.y = player_col_shape.height * 0.5
 			KEY_L:
 				flashlight_spot.visible = not flashlight_spot.visible
 			KEY_B:
@@ -1364,6 +1474,7 @@ func _fire_ballistic_brush_test() -> void:
 	var hit_pt: Vector3 = origin + fwd * 11.0
 	var space := get_world_3d().direct_space_state
 	var q := PhysicsRayQueryParameters3D.create(origin, origin + fwd * 75.0)
+	q.exclude = [player_body.get_rid()]
 	var hit: Dictionary = space.intersect_ray(q)
 	if not hit.is_empty():
 		hit_pt = hit["position"]
@@ -1374,21 +1485,21 @@ func _fire_ballistic_brush_test() -> void:
 	_leaf_shred_particles.emitting = true
 
 
-func _process(delta: float) -> void:
-	_sim_time += delta
-
+func _physics_process(delta: float) -> void:
 	if not _capture_active:
-		_update_interactive_player(delta)
-
-	_update_simulation_actors_and_wakes(delta)
-
-	if _capture_active:
-		_tick_capture_pipeline()
+		_physics_step_player(delta)
+		_physics_step_primate(_stalker_ape, _stalker_rig, _stalker_waypoints, true, delta)
+		_physics_step_primate(_wader_ape, _wader_rig, _wader_waypoints, false, delta)
 
 
-func _update_interactive_player(delta: float) -> void:
-	player_rig.rotation.y = _yaw
+func _physics_step_player(delta: float) -> void:
+	player_body.rotation.y = _yaw
 	player_cam.rotation.x = _pitch
+
+	if not player_body.is_on_floor():
+		player_body.velocity.y -= GRAVITY * delta
+	elif Input.is_key_pressed(KEY_SPACE):
+		player_body.velocity.y = 6.2
 
 	var inp := Vector2.ZERO
 	if Input.is_key_pressed(KEY_W):
@@ -1399,53 +1510,99 @@ func _update_interactive_player(delta: float) -> void:
 		inp.x -= 1.0
 	if Input.is_key_pressed(KEY_D):
 		inp.x += 1.0
+
+	var speed: float = 2.6 if _crouched else (6.4 if Input.is_key_pressed(KEY_SHIFT) else 4.4)
 	if inp.length_squared() > 0.01:
 		inp = inp.normalized()
-		var speed: float = 2.6 if _crouched else (6.4 if Input.is_key_pressed(KEY_SHIFT) else 4.4)
-		var move_dir: Vector3 = (player_rig.global_transform.basis * Vector3(inp.x, 0.0, inp.y)).normalized()
-		var next_p: Vector3 = player_rig.position + move_dir * speed * delta
-		next_p.x = clampf(next_p.x, -25.0, 25.0)
-		next_p.z = clampf(next_p.z, -26.0, 24.0)
-		next_p.y = sample_ground_height(next_p.x, next_p.z)
-		player_rig.position = next_p
+		var move_dir: Vector3 = (player_body.global_transform.basis * Vector3(inp.x, 0.0, inp.y)).normalized()
+		player_body.velocity.x = move_dir.x * speed
+		player_body.velocity.z = move_dir.z * speed
+	else:
+		player_body.velocity.x = move_toward(player_body.velocity.x, 0.0, 24.0 * delta)
+		player_body.velocity.z = move_toward(player_body.velocity.z, 0.0, 24.0 * delta)
 
-	var target_cam_y: float = 0.94 if _crouched else 1.68
+	player_body.move_and_slide()
+	player_body.global_position.x = clampf(player_body.global_position.x, -25.0, 25.0)
+	player_body.global_position.z = clampf(player_body.global_position.z, -26.0, 24.0)
+
+	var target_cam_y: float = 0.92 if _crouched else 1.66
 	player_cam.position.y = lerpf(player_cam.position.y, target_cam_y, clampf(delta * 10.0, 0.0, 1.0))
-	_rain_particles.global_position = player_rig.global_position + Vector3(0.0, 13.0, 0.0)
+	tent_cloth_mat.set_shader_parameter("player_world_pos", player_body.global_position)
 
-	if _binoculars_active:
+
+func _physics_step_primate(ape: CharacterBody3D, rig: ProceduralPrimateRig, waypoints: Array[Vector3], is_stalker: bool, delta: float) -> void:
+	if ape == null or rig == null or waypoints.is_empty():
+		return
+	var idx: int = _stalker_wp_idx if is_stalker else _wader_wp_idx
+	var wp: Vector3 = waypoints[idx]
+	var to_wp := Vector3(wp.x - ape.global_position.x, 0.0, wp.z - ape.global_position.z)
+	if to_wp.length() < 0.75:
+		idx = (idx + 1) % waypoints.size()
+		if is_stalker:
+			_stalker_wp_idx = idx
+		else:
+			_wader_wp_idx = idx
+		wp = waypoints[idx]
+		to_wp = Vector3(wp.x - ape.global_position.x, 0.0, wp.z - ape.global_position.z)
+
+	var desired_dir: Vector3 = to_wp.normalized() if to_wp.length_squared() > 0.001 else -ape.global_transform.basis.z
+
+	# Multi-angle Jolt obstacle raycasts so primates steer cleanly around piers, boulders, walls & trunks!
+	var space := get_world_3d().direct_space_state
+	var eye_o: Vector3 = ape.global_position + Vector3(0.0, 0.65, 0.0)
+	var q_fwd := PhysicsRayQueryParameters3D.create(eye_o, eye_o + desired_dir * 2.1, 1)
+	q_fwd.exclude = [ape.get_rid()]
+	var h_fwd: Dictionary = space.intersect_ray(q_fwd)
+	if not h_fwd.is_empty() and not str((h_fwd["collider"] as Node).name).contains("Terrain"):
+		var left_d: Vector3 = desired_dir.rotated(Vector3.UP, deg_to_rad(46.0))
+		var right_d: Vector3 = desired_dir.rotated(Vector3.UP, deg_to_rad(-46.0))
+		var ql := PhysicsRayQueryParameters3D.create(eye_o, eye_o + left_d * 2.2, 1)
+		ql.exclude = [ape.get_rid()]
+		desired_dir = left_d if space.intersect_ray(ql).is_empty() else right_d
+
+	var move_spd: float = 1.95 if is_stalker else 1.25
+	ape.velocity.x = desired_dir.x * move_spd
+	ape.velocity.z = desired_dir.z * move_spd
+	if not ape.is_on_floor():
+		ape.velocity.y -= GRAVITY * delta
+	ape.move_and_slide()
+
+	# Downward trimesh physics raycast guarantees feet NEVER sink below terrain triangles or submerged slabs!
+	var q_floor := PhysicsRayQueryParameters3D.create(ape.global_position + Vector3(0.0, 1.8, 0.0), ape.global_position + Vector3(0.0, -4.0, 0.0), 1)
+	q_floor.exclude = [ape.get_rid()]
+	var h_floor: Dictionary = space.intersect_ray(q_floor)
+	if not h_floor.is_empty():
+		var floor_y: float = (h_floor["position"] as Vector3).y
+		if ape.global_position.y < floor_y:
+			ape.global_position.y = floor_y
+			if ape.velocity.y < 0.0:
+				ape.velocity.y = 0.0
+
+	if Vector2(ape.velocity.x, ape.velocity.z).length_squared() > 0.04:
+		var tyaw: float = atan2(-ape.velocity.x, -ape.velocity.z)
+		ape.rotation.y = lerp_angle(ape.rotation.y, tyaw, clampf(delta * 8.0, 0.0, 1.0))
+	rig.animate_procedural("move_ground", delta)
+
+
+func _process(delta: float) -> void:
+	_sim_time += delta
+	_rain_particles.global_position = player_body.global_position + Vector3(0.0, 13.0, 0.0)
+
+	if _binoculars_active and not _capture_active:
 		var space := get_world_3d().direct_space_state
 		var q := PhysicsRayQueryParameters3D.create(player_cam.global_position, player_cam.global_position - player_cam.global_transform.basis.z * 160.0)
+		q.exclude = [player_body.get_rid()]
 		var hit: Dictionary = space.intersect_ray(q)
 		var dist_m: float = player_cam.global_position.distance_to(hit["position"]) if not hit.is_empty() else 160.0
 		_rangefinder_label.text = "[ RANGE: %.1f m ]" % dist_m
 
+	_update_canopy_lights_and_wakes(delta)
 
-func _update_simulation_actors_and_wakes(delta: float) -> void:
-	# 1) Stalking Chimp weaves through the 1.75m tall-grass pocket alongside the trail (z in [0.5 .. 9.5])
-	if _stalker_ape != null and _stalker_rig != null:
-		var sz: float = 5.2 + sin(_sim_time * 0.55) * 4.2
-		var sx: float = trail_center_x(sz) - 2.65 + cos(_sim_time * 0.82) * 0.85
-		var prev_pos: Vector3 = _stalker_ape.position
-		var next_pos := Vector3(sx, sample_ground_height(sx, sz), sz)
-		_stalker_ape.position = next_pos
-		var vel: Vector3 = next_pos - prev_pos
-		if Vector2(vel.x, vel.z).length_squared() > 0.00001:
-			_stalker_ape.rotation.y = atan2(-vel.x, -vel.z)
-		_stalker_rig.animate_procedural("move_ground", delta)
+	if _capture_active:
+		_tick_capture_pipeline()
 
-	# 2) Wading Marsh Bonobo circles gently through murky pool
-	if _wader_ape != null and _wader_rig != null:
-		var wx: float = -4.5 + cos(_sim_time * 0.42) * 2.4
-		var wz: float = -8.2 + sin(_sim_time * 0.42) * 1.6
-		var prev_w: Vector3 = _wader_ape.position
-		_wader_ape.position = Vector3(wx, WATER_LEVEL_Y - 0.36, wz)
-		var wv: Vector3 = _wader_ape.position - prev_w
-		if Vector2(wv.x, wv.z).length_squared() > 0.00001:
-			_wader_ape.rotation.y = atan2(-wv.x, -wv.z)
-		_wader_rig.animate_procedural("move_ground", delta)
 
-	# 3) Overhead +14.5m Bough Highway Gibbon hops & triggers crown shudder + falling leaf shower!
+func _update_canopy_lights_and_wakes(delta: float) -> void:
 	_gibbon_hop_timer += delta
 	if _gibbon_hop_timer >= 3.4:
 		_gibbon_hop_timer = 0.0
@@ -1457,14 +1614,12 @@ func _update_simulation_actors_and_wakes(delta: float) -> void:
 		_canopy_gibbon_rig.animate_procedural("climb_canopy", delta)
 
 	_shudder_amp = maxf(0.0, _shudder_amp - delta * 1.45)
-	canopy_mat.set_shader_parameter("shudder_origin", _shudder_pos)
-	canopy_mat.set_shader_parameter("shudder_amp", _shudder_amp)
+	canopy_leaf_mat.set_shader_parameter("shudder_origin", _shudder_pos)
+	canopy_leaf_mat.set_shader_parameter("shudder_amp", _shudder_amp)
 
-	# 4) Flickering Forward Camp generator work-lamp
 	if _camp_work_lamp != null:
-		_camp_work_lamp.light_energy = 2.35 + sin(_sim_time * 17.0) * 0.14 + cos(_sim_time * 29.0) * 0.08
+		_camp_work_lamp.light_energy = 2.45 + sin(_sim_time * 17.0) * 0.14 + cos(_sim_time * 29.0) * 0.08
 
-	# 5) Light-gated Tapetum Eye-Glint (fires ONLY when active flashlight illuminates the stalking Chimp!)
 	var cone_illum: float = 0.0
 	if flashlight_spot != null and flashlight_spot.visible and _stalker_ape != null:
 		var eye_pos: Vector3 = _stalker_ape.global_position + Vector3(0.0, 0.95, 0.0)
@@ -1479,7 +1634,6 @@ func _update_simulation_actors_and_wakes(delta: float) -> void:
 	for em: ShaderMaterial in _stalker_eye_mats:
 		em.set_shader_parameter("active_cone_illumination", cone_illum)
 
-	# 6) Broadcast `entity_wakes[8]` to Tall Grass & Murky Water shaders
 	if _blast_timer > 0.0:
 		_blast_timer -= delta
 	else:
@@ -1489,8 +1643,8 @@ func _update_simulation_actors_and_wakes(delta: float) -> void:
 	wakes.resize(8)
 	for i: int in range(8):
 		wakes[i] = Vector4.ZERO
-	if player_rig != null:
-		wakes[0] = Vector4(player_rig.global_position.x, player_rig.global_position.y, player_rig.global_position.z, 1.55)
+	if player_body != null:
+		wakes[0] = Vector4(player_body.global_position.x, player_body.global_position.y, player_body.global_position.z, 1.55)
 	if _stalker_ape != null:
 		wakes[1] = Vector4(_stalker_ape.global_position.x, _stalker_ape.global_position.y, _stalker_ape.global_position.z, 1.95)
 	if _wader_ape != null:
@@ -1498,6 +1652,8 @@ func _update_simulation_actors_and_wakes(delta: float) -> void:
 	wakes[3] = _blast_wake
 
 	grass_mat.set_shader_parameter("entity_wakes", wakes)
+	fern_mat.set_shader_parameter("entity_wakes", wakes)
+	vine_mat.set_shader_parameter("entity_wakes", wakes)
 	water_mat.set_shader_parameter("entity_wakes", wakes)
 
 
@@ -1515,17 +1671,17 @@ func _trigger_overhead_branch_landing() -> void:
 
 func _stage_capture_shot(idx: int) -> void:
 	_capture_step = idx
-	_capture_wait_frames = 14
+	_capture_wait_frames = 16
 	viewmodel_root.visible = true
 	player_cam.fov = 72.0
 
 	match idx:
 		0:
-			# Shot 1: Sunlit Day — Carved Wet-Mud Trail -> Murky Marsh Pool, Duckweed Edge & 3-Band Brutalist Viaduct Arch
+			# Shot 1: Sunlit Day — Scanned Mud/Litter Trail, Welded Viaduct Piers/Girders, Alpha Leaf Canopy & Hero .glb Rifle
 			apply_preset(PresetMode.SUNLIT_DAY)
-			_place_camera(Vector3(trail_center_x(5.8), sample_ground_height(trail_center_x(5.8), 5.8) + 1.68, 5.8), Vector3(-2.6, 1.9, -10.4))
+			_place_camera(Vector3(trail_center_x(5.8), sample_ground_height(trail_center_x(5.8), 5.8) + 1.66, 5.8), Vector3(-2.4, 2.2, -10.4))
 		1:
-			# Shot 2: Eye-Level Crouched Submersion INSIDE 1.75m Tall Grass watching Stalking Chimp's Wake Parting
+			# Shot 2: Eye-Level Crouched Submersion INSIDE ALPHA_SCISSOR Serrated Sawgrass watching Stalking Chimp
 			apply_preset(PresetMode.SUNLIT_DAY)
 			_stalker_ape.position = Vector3(-0.2, sample_ground_height(-0.2, 4.6), 4.6)
 			_stalker_ape.rotation.y = 0.15
@@ -1533,33 +1689,33 @@ func _stage_capture_shot(idx: int) -> void:
 			var gz: float = 10.2
 			_place_camera(Vector3(gx, sample_ground_height(gx, gz) + 0.92, gz), Vector3(-0.2, sample_ground_height(-0.2, 4.6) + 0.95, 4.6))
 		2:
-			# Shot 3: Heavy Tropical Downpour — Wet PBR Mud Puddles, Gleaming Wet Gunmetal, 3-Band Pier & Angled Rain
+			# Shot 3: Tropical Downpour — Wet Scanned Concrete/Mud/Gunmetal PBR, Planar Basalt Boulders & Slanted Rain
 			apply_preset(PresetMode.HEAVY_RAIN)
 			_rain_particles.global_position = Vector3(0.5, 13.0, 2.5)
-			_place_camera(Vector3(trail_center_x(4.8), sample_ground_height(trail_center_x(4.8), 4.8) + 1.62, 4.8), Vector3(-3.6, 1.5, -10.2))
+			_place_camera(Vector3(trail_center_x(4.8), sample_ground_height(trail_center_x(4.8), 4.8) + 1.62, 4.8), Vector3(-3.4, 1.8, -10.2))
 		3:
-			# Shot 4: Golden Dusk + Looking Upward at +15m Canopy Bough Highway, Gibbon Crown Shudder & Falling Leaves
+			# Shot 4: Golden Dusk + Looking Up at Welded Buttress Trees, ALPHA_SCISSOR Canopy Leaf Crowns & Liana Vines
 			apply_preset(PresetMode.GOLDEN_DUSK)
 			_canopy_gibbon.position = Vector3(0.4, 14.4, 1.1)
 			_trigger_overhead_branch_landing()
-			_place_camera(Vector3(trail_center_x(10.8), sample_ground_height(trail_center_x(10.8), 10.8) + 1.68, 10.8), Vector3(-0.6, 8.8, -5.5))
+			_place_camera(Vector3(trail_center_x(10.8), sample_ground_height(trail_center_x(10.8), 10.8) + 1.66, 10.8), Vector3(-0.6, 9.5, -5.2))
 		4:
-			# Shot 5: Blackout Night (#101417 Floor) — Volumetric Flashlight Tapetum Eye-Glint + Camp Lightboat Glow
+			# Shot 5: Blackout Night & Draped Cloth Tent Showcase — Warm Lantern Translucent Canvas + Open Walk-In Entrance + Cryo Glow
 			apply_preset(PresetMode.BLACKOUT_NIGHT)
-			_stalker_ape.position = Vector3(2.9, sample_ground_height(2.9, 8.2), 8.2)
-			var cam_p := Vector3(1.4, sample_ground_height(1.4, 17.2) + 1.65, 17.2)
+			_stalker_ape.position = Vector3(3.1, sample_ground_height(3.1, 10.8), 10.8)
+			var cam_p := Vector3(1.5, sample_ground_height(1.5, 16.4) + 1.64, 16.4)
 			_stalker_ape.look_at_from_position(_stalker_ape.position, Vector3(cam_p.x, _stalker_ape.position.y, cam_p.z), Vector3.UP)
-			_place_camera(cam_p, Vector3(3.4, sample_ground_height(2.9, 8.2) + 0.95, 9.2))
+			_place_camera(cam_p, Vector3(5.2, sample_ground_height(6.6, 15.2) + 1.05, 13.8))
 		5:
-			# Shot 6: Act III Thermal Optics — Mud-Coated Tapanuli Camo (right) vs Huddled Mother & Infant Ember (left)
+			# Shot 6: Act III Thermal Optics — Mud-Coated Tapanuli Camo vs Huddled Sanctuary Mother & Infant
 			apply_preset(PresetMode.ACT3_THERMAL)
 			var tx: float = trail_center_x(-3.2)
 			_place_camera(Vector3(tx, sample_ground_height(tx, -3.2) + 1.48, -3.2), Vector3(trail_center_x(-7.5) + 0.15, sample_ground_height(tx, -7.5) + 0.65, -7.5))
 
 
 func _place_camera(cam_world_pos: Vector3, look_target: Vector3) -> void:
-	player_rig.position = Vector3(cam_world_pos.x, sample_ground_height(cam_world_pos.x, cam_world_pos.z), cam_world_pos.z)
-	player_rig.rotation = Vector3.ZERO
+	player_body.global_position = Vector3(cam_world_pos.x, sample_ground_height(cam_world_pos.x, cam_world_pos.z), cam_world_pos.z)
+	player_body.rotation = Vector3.ZERO
 	player_cam.global_position = cam_world_pos
 	player_cam.look_at(look_target, Vector3.UP)
 
@@ -1570,21 +1726,21 @@ func _tick_capture_pipeline() -> void:
 		return
 
 	var names: Array[String] = [
-		"lookdev_01_sunlit_day_arch_and_trails.png",
-		"lookdev_02_eyelevel_crouch_tall_grass_wake.png",
-		"lookdev_03_tropical_rainstorm_wet_pbr.png",
-		"lookdev_04_golden_dusk_canopy_highways.png",
-		"lookdev_05_blackout_night_flashlight_tapetum_and_camp.png",
-		"lookdev_06_act3_thermal_mud_camo_vs_huddle.png",
+		"lookdev_v2_01_sunlit_day_pbr_glb_and_alpha_leaves.png",
+		"lookdev_v2_02_eyelevel_crouch_serrated_grass_wake.png",
+		"lookdev_v2_03_tropical_rainstorm_wet_scanned_pbr.png",
+		"lookdev_v2_04_golden_dusk_alpha_canopy_crowns.png",
+		"lookdev_v2_05_night_draped_cloth_tent_and_flashlight.png",
+		"lookdev_v2_06_act3_thermal_mud_camo_vs_huddle.png",
 	]
 	var img: Image = get_viewport().get_texture().get_image()
 	if img != null:
 		var out_path: String = _capture_dir.path_join(names[_capture_step])
 		img.save_png(out_path)
-		print("SAVED_LOOKDEV_FRAME: ", out_path)
+		print("SAVED_LOOKDEV_V2_FRAME: ", out_path)
 
 	if _capture_step + 1 < names.size():
 		_stage_capture_shot(_capture_step + 1)
 	else:
-		print("LOOKDEV_CAPTURE_COMPLETE")
+		print("LOOKDEV_V2_CAPTURE_COMPLETE")
 		get_tree().quit(0)

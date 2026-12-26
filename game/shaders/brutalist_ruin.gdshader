@@ -1,49 +1,31 @@
 shader_type spatial;
 render_mode cull_back, depth_draw_opaque;
 
-// Tier 1 Crysis 2 & 3 Brutalist Concrete Ruin, Viaduct & Bunker Weathering Shader
-// - 3-Band Vertical Weathering:
-//   (1) 0 - 0.45m above water: Dark glossy capillary-soaked waterline (#161C1E, roughness 0.16)
-//   (2) 0.40 - 1.75m + upward normals: Velvety matte directional moss (#2F4B28, roughness 0.90)
-//   (3) Upper concrete: Chalky weathered grey-slate (#525A5D) + vertical rain grime & rust streaks (#7D4A32)
+// Stage 1A-v2 Tactile Stylized-PBR Brutalist Concrete & Rusted Rebar Shader
+// Samples real Poly Haven scanned chipped_concrete + rusty_metal_02 via world-space triplanar mapping
+// (zero UV stretch on any modular ruin or boulder!) + 3-Band Vertical Soak / Velvety Moss / Spalled Concrete.
 
-uniform vec3 concrete_color : source_color = vec3(0.325, 0.355, 0.368);
-uniform vec3 moss_color : source_color = vec3(0.184, 0.294, 0.157);
-uniform vec3 rust_color : source_color = vec3(0.490, 0.290, 0.196);
+uniform sampler2D concrete_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D concrete_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D concrete_orm_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform sampler2D rust_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rust_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rust_orm_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform vec3 tint_color : source_color = vec3(0.76, 0.80, 0.82);
+uniform vec3 moss_color : source_color = vec3(0.165, 0.285, 0.135);
+uniform float is_metal_rebar : hint_range(0.0, 1.0) = 0.0;
 uniform float water_level_y = -0.35;
 uniform float weather_wetness : hint_range(0.0, 1.0) = 0.28;
-uniform float dapple_strength : hint_range(0.0, 1.0) = 0.36;
+uniform float dapple_strength : hint_range(0.0, 1.0) = 0.38;
 uniform float thermal_mode : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 
-float hash21(vec2 p) {
-	p = fract(p * vec2(234.51, 567.89));
-	p += dot(p, p + 29.17);
-	return fract(p.x * p.y);
-}
-
-float noise2(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(
-		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-		f.y
-	);
-}
-
-float fbm2(vec2 p) {
-	float v = 0.0;
-	float a = 0.5;
-	for (int i = 0; i < 4; i++) {
-		v += a * noise2(p);
-		p = p * 2.07 + vec2(11.3, 23.9);
-		a *= 0.5;
-	}
-	return v;
+vec3 triplanar_rgb(sampler2D tex, vec3 p, vec3 b) {
+	return texture(tex, p.zy).rgb * b.x + texture(tex, p.xz).rgb * b.y + texture(tex, p.xy).rgb * b.z;
 }
 
 void vertex() {
@@ -53,46 +35,59 @@ void vertex() {
 
 void fragment() {
 	if (thermal_mode > 0.5) {
-		float g = fbm2(v_world_pos.xy * 0.6 + v_world_pos.zy * 0.4);
-		ALBEDO = mix(vec3(0.04, 0.07, 0.16), vec3(0.08, 0.14, 0.27), g);
+		ALBEDO = vec3(0.042, 0.075, 0.168);
 		ROUGHNESS = 0.90;
+		METALLIC = 0.0;
 	} else {
-		// Triplanar coordinates for zero UV-stretch concrete & moss
-		vec3 blend = abs(v_world_normal);
-		blend = normalize(max(blend, vec3(0.0001)));
-		blend /= (blend.x + blend.y + blend.z);
+		vec3 blend = pow(abs(v_world_normal), vec3(4.0));
+		blend /= max(blend.x + blend.y + blend.z, 0.0001);
+		vec3 p = v_world_pos * 0.42;
 
-		float n_form = fbm2(v_world_pos.xy * 0.9) * blend.z + fbm2(v_world_pos.zy * 0.9) * blend.x + fbm2(v_world_pos.xz * 0.9) * blend.y;
-		float n_streak = fbm2(vec2(v_world_pos.x * 2.4 + v_world_pos.z * 2.4, v_world_pos.y * 0.42));
-		// Brutalist formwork tie-hole / board-line subtle ribs
-		float board_seam = smoothstep(0.92, 0.99, abs(sin(v_world_pos.y * 5.2)));
+		vec3 conc_alb = triplanar_rgb(concrete_albedo_tex, p, blend) * tint_color;
+		vec3 conc_nrm = triplanar_rgb(concrete_normal_tex, p, blend) * 2.0 - 1.0;
+		vec3 conc_orm = triplanar_rgb(concrete_orm_tex, p, blend);
 
-		vec3 col = concrete_color * (0.80 + 0.36 * n_form) * (1.0 - board_seam * 0.18);
+		vec3 rust_alb = triplanar_rgb(rust_albedo_tex, p * 1.35, blend);
+		vec3 rust_nrm = triplanar_rgb(rust_normal_tex, p * 1.35, blend) * 2.0 - 1.0;
+		vec3 rust_orm = triplanar_rgb(rust_orm_tex, p * 1.35, blend);
 
-		// Oxidized rust streaks dripping vertically
-		float rust_mask = smoothstep(0.63, 0.84, n_streak) * (1.0 - abs(v_world_normal.y) * 0.6);
-		col = mix(col, rust_color, rust_mask * 0.68);
+		if (is_metal_rebar > 0.5) {
+			ALBEDO = rust_alb * mix(1.0, 0.72, weather_wetness);
+			AO = rust_orm.r;
+			ROUGHNESS = clamp(mix(rust_orm.g, 0.24, weather_wetness), 0.18, 0.92);
+			METALLIC = 0.72;
+			vec3 wn = normalize(v_world_normal + rust_nrm * 0.55);
+			NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+		} else {
+			// Vertical rust stain streaks + 3-band waterline weathering
+			float streak = smoothstep(0.56, 0.82, sin(v_world_pos.x * 2.7 + v_world_pos.z * 2.1) * 0.5 + 0.5) * (1.0 - abs(v_world_normal.y));
+			vec3 col = mix(conc_alb, rust_alb * 0.85, streak * 0.48);
 
-		// Band 2: Directional top-surface moss + mid-height creep above waterline
-		float h_above_water = v_world_pos.y - water_level_y;
-		float low_moss_band = smoothstep(0.28, 0.55, h_above_water) * (1.0 - smoothstep(1.15, 2.35, h_above_water));
-		float top_moss = smoothstep(0.32, 0.78, v_world_normal.y);
-		float moss_mask = clamp((top_moss * 0.85 + low_moss_band * 0.72) * smoothstep(0.30, 0.70, n_form), 0.0, 1.0);
-		col = mix(col, moss_color * (0.78 + 0.42 * n_form), moss_mask);
+			float h_water = v_world_pos.y - water_level_y;
+			float creep_moss = smoothstep(0.24, 0.55, h_water) * (1.0 - smoothstep(1.25, 2.55, h_water));
+			float top_moss = smoothstep(0.35, 0.82, v_world_normal.y);
+			float moss_mask = clamp((top_moss * 0.85 + creep_moss * 0.72) * smoothstep(0.32, 0.76, conc_orm.r), 0.0, 1.0);
+			col = mix(col, moss_color * (0.65 + 0.65 * conc_alb.g), moss_mask);
 
-		// Band 1: Dark glossy capillary-soaked waterline (0 - 0.45m)
-		float soak_mask = (1.0 - smoothstep(0.02, 0.46 + (n_form - 0.5) * 0.14, h_above_water)) * (1.0 - moss_mask * 0.35);
-		col = mix(col, vec3(0.072, 0.092, 0.098), clamp(soak_mask * 0.85, 0.0, 1.0));
+			// Band 1: Dark glossy capillary-soaked waterline (0 - 0.46m)
+			float soak_mask = (1.0 - smoothstep(0.02, 0.46, h_water)) * (1.0 - moss_mask * 0.3);
+			col = mix(col, col * 0.36, clamp(soak_mask * 0.90, 0.0, 1.0));
+			col *= mix(1.0, 0.72, weather_wetness * (1.0 - moss_mask * 0.4));
 
-		// Rain darkening + swaying canopy dapple
-		col *= mix(1.0, 0.74, weather_wetness * (1.0 - moss_mask * 0.4));
-		float dapple = mix(1.0, 0.70 + 0.50 * smoothstep(-0.3, 0.5, sin(v_world_pos.x * 0.38 + TIME * 0.8) * cos(v_world_pos.z * 0.36 - TIME * 0.65)), dapple_strength);
+			float dapple = mix(1.0, 0.68 + 0.54 * smoothstep(-0.3, 0.5, sin(v_world_pos.x * 0.38 + TIME * 0.8) * cos(v_world_pos.z * 0.36 - TIME * 0.65)), dapple_strength);
 
-		ALBEDO = max(col * dapple, vec3(0.063, 0.078, 0.090));
-		float base_rough = mix(0.84, 0.30, weather_wetness);
-		base_rough = mix(base_rough, 0.92, moss_mask);
-		base_rough = mix(base_rough, 0.14, clamp(soak_mask, 0.0, 1.0));
-		ROUGHNESS = clamp(base_rough, 0.12, 0.95);
-		SPECULAR = mix(0.45, 0.75, max(soak_mask, weather_wetness));
+			ALBEDO = max(col * dapple, vec3(0.055, 0.070, 0.080));
+			AO = mix(1.0, conc_orm.r, 0.90);
+			AO_LIGHT_AFFECT = 0.70;
+			float rgh = mix(conc_orm.g, 0.28, weather_wetness);
+			rgh = mix(rgh, 0.92, moss_mask);
+			rgh = mix(rgh, 0.13, clamp(soak_mask, 0.0, 1.0));
+			ROUGHNESS = clamp(rgh, 0.11, 0.95);
+			SPECULAR = mix(0.45, 0.82, max(soak_mask, weather_wetness));
+			METALLIC = 0.04;
+
+			vec3 wn = normalize(v_world_normal + conc_nrm * (0.75 - moss_mask * 0.35));
+			NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+		}
 	}
 }

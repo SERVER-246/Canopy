@@ -1,33 +1,36 @@
 shader_type spatial;
 render_mode cull_back, depth_draw_opaque;
 
-// Tier 1 World-Coupled Hero Viewmodel Gunmetal / Stock / Carbon Glove Shader (Crysis 3 50:27)
-// - Sharp micro-specular carbon/brushed-metal roughness breakup
-// - Receives live moving canopy dapple leaf-shadows across barrel & hands
-// - Ramps wetness gloss & specular beading during rainstorms / marsh wading
+// Stage 1A-v2 World-Coupled Hero Viewmodel PBR Shader (`metal_plate_02` / `rough_linen` scanned normal+ORM)
 
-uniform vec3 base_albedo : source_color = vec3(0.15, 0.16, 0.18);
-uniform float base_metallic : hint_range(0.0, 1.0) = 0.78;
-uniform float base_roughness : hint_range(0.05, 0.95) = 0.34;
-uniform float micro_pattern_scale = 48.0;
+uniform sampler2D detail_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D detail_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D detail_orm_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform vec3 base_albedo : source_color = vec3(0.16, 0.17, 0.19);
+uniform float base_metallic : hint_range(0.0, 1.0) = 0.86;
+uniform float base_roughness : hint_range(0.05, 0.95) = 0.28;
+uniform float uv_scale = 3.5;
 uniform float weather_wetness : hint_range(0.0, 1.0) = 0.28;
-uniform float dapple_strength : hint_range(0.0, 1.0) = 0.40;
+uniform float dapple_strength : hint_range(0.0, 1.0) = 0.42;
 
 varying vec3 v_world_pos;
-varying vec3 v_local_pos;
 
 void vertex() {
-	v_local_pos = VERTEX;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
-	// Hexagonal carbon / brushed receiver micro-breakup
-	float weave = sin(v_local_pos.x * micro_pattern_scale) * cos(v_local_pos.z * micro_pattern_scale * 1.4) * 0.5 + 0.5;
-	float dapple = mix(1.0, 0.64 + 0.56 * smoothstep(-0.25, 0.55, sin(v_world_pos.x * 0.45 + TIME * 0.85) * cos(v_world_pos.z * 0.42 - TIME * 0.7)), dapple_strength);
+	vec2 uv = UV * uv_scale;
+	vec3 tex_c = texture(detail_albedo_tex, uv).rgb;
+	vec3 orm = texture(detail_orm_tex, uv).rgb;
+	float dapple = mix(1.0, 0.62 + 0.58 * smoothstep(-0.25, 0.55, sin(v_world_pos.x * 0.45 + TIME * 0.85) * cos(v_world_pos.z * 0.42 - TIME * 0.7)), dapple_strength);
 
-	ALBEDO = base_albedo * (0.90 + 0.18 * weave) * dapple;
+	ALBEDO = base_albedo * (0.72 + 0.55 * tex_c) * dapple;
+	AO = orm.r;
 	METALLIC = base_metallic;
-	ROUGHNESS = clamp(mix(base_roughness + (weave - 0.5) * 0.14, 0.11, weather_wetness * 0.75), 0.08, 0.92);
-	SPECULAR = mix(0.55, 0.90, weather_wetness);
+	ROUGHNESS = clamp(mix(base_roughness * (0.7 + 0.6 * orm.g), 0.09, weather_wetness * 0.78), 0.07, 0.90);
+	SPECULAR = mix(0.60, 0.94, weather_wetness);
+	NORMAL_MAP = texture(detail_normal_tex, uv).rgb;
+	NORMAL_MAP_DEPTH = 0.85;
 }

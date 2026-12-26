@@ -83,10 +83,27 @@
 
 ---
 
-## 6. Staged Production Roadmap: Tier 1 -> Tier 2/3 Gate
+## 6. Locked Asset & Physics Pipeline ("Tactile Stylized-PBR Midway")
 
-1. **Stage 1A (Current) — `50m × 50m` Look-Dev Corner Benchmark:** Prove all Tier 1 shaders, 4-layer foliage + tall-grass wakes, `brutalist_ruin.gdshader` arch/pillar, murky water edge, dappled canopy shadows, living air particles, test primate Fresnel/tapetum silhouette (`25m` & `60m`), and 4-bracket visor across **Day / Rain / Golden Dusk / Night-Flashlight / Thermal** before touching the full `1.2 km` island.
-2. **Stage 1B — Full `1.2 km × 1.2 km` Island Rollout & Simulation Suite:** Roll verified Look-Dev shaders + 4 brutalist landmarks + wet-mud trails + cliff/root caps across all 5 biomes and pass traversal, grounding, water-boundary, sightline, and 60 FPS Forward+ checks (`5` Golden Frame biome screenshots).
-3. **Stage 2/3 Pre-Rigging Gate (Before Installing/Rigging in Blender):**
-   - Pull **1 official *K-Pop Demon Hunters* fast fight/action clip** (`ffmpeg` frame sheet) to lock exact stepped attack timing (`anticipation -> snap -> on-twos hold`) vs soft empathetic Sanctuary idle poses.
-   - Pull **frame-wise behavior & locomotion studies of *Crysis 2 / Crysis 3* Ceph Aliens (Stalkers & Grunts)** to capture animalistic weight shifts, erratic tall-grass flanking darts, crouched pounces, and vertical perch leaps—fusing Ceph predatory physicality with real primate anatomy across the 4 shared `.glb` rigs.
+1. **8 Shared CC0 1K Scanned PBR Sets (`game/assets/textures/pbr/`):**
+   - `mud` (`brown_mud_02`), `litter` (`forest_leaves_02`), `bark` (`bark_willow_02`), `concrete` (`chipped_concrete`), `rust` (`rusty_metal_02`), `basalt` (`rock_face_03`), `canvas` (`rough_linen`), `gunmetal` (`metal_plate_02`) — mapped via world-space triplanar/UV weathering shaders (**zero custom per-building UV painting debt**).
+2. **`ALPHA_SCISSOR` Botanical Cutout Atlases (`game/assets/textures/botanical/`):**
+   - `canopy_branch_cluster`, `tropical_fern_frond`, `tall_grass_reed_tuft`, and `hanging_liana_vine` (`1024×1024` RGBA + tangent normal maps, `ALPHA_SCISSOR_THRESHOLD = 0.38–0.42`) casting **true razor-sharp leaf-shaped dappled shadows**.
+3. **Continuous Welded Blender `4.5 LTS` `.glb` Kit (`studio/tools/generate_lookdev_glb_kit.py` -> `game/assets/models/`):**
+   - Never stitch raw engine `BoxMesh`/`SphereMesh` blocks for hero structures or trees. Use welded `.glb` meshes (seamless 5-fin buttress roots -> boughs, beveled fractured viaduct piers/girders, boolean-carved `0.48m`-thick concrete rooms, catenary-draped thin cloth Tent over tubular poles with open walkable entrance + wind/player-brush cloth flex, planar-faceted basalt boulders, and high-craft `.glb` first-person weapons/gloves).
+4. **Depth-Delayed Fog & Crisp `0m–34m` Contrast:**
+   - Use `Environment.FOG_MODE_DEPTH` (`fog_depth_begin = 34m` in daylight) + `SSIL` + `SSAO` + `ReflectionProbe` so `0m–34m` stays razor-sharp without milky foreground haze.
+5. **100% Solid-vs-Soft Jolt Physics Contract:**
+   - **Solid (`StaticBody3D` Layer 1, thickness `>= 0.35m`):** Terrain trimesh, all ruin walls/piers/cliff-strata caps/boulders, tree trunks, `Generator`, `Cryo-Cooler`, and closed Tent sidewalls/rear gable (front Tent doorway stays open and walkable).
+   - **Walk-Through + Physical Bend (`entity_wakes`):** Tall grass, fern rosettes, hanging liana vines, open tent entrance flaps.
+   - **Primate Trimesh Grounding:** Ground primates move as `CharacterBody3D` (`move_and_slide()`) with multi-ray obstacle steering and **downward physics-trimesh raycast clamping** (eliminating `10m` triangle vs smooth-math height mismatches).
+
+---
+
+## 7. Staged Production Roadmap: Tier 1 -> Tier 2/3 Gate
+
+1. **Stage 1A-v2 (Completed) — `50m × 50m` Tactile Stylized-PBR Look-Dev Corner:** Proven with Blender `4.5.10 LTS`, 8 CC0 PBR sets, 4 `ALPHA_SCISSOR` botanical cutouts, 7 `.glb` assets, walkable draped-cloth Tent, and Jolt `CharacterBody3D` player/primates.
+2. **Stage 1B (Next) — Full `1.2 km × 1.2 km` Island Rollout & Simulation Suite:** Roll verified Stage 1A-v2 PBR shaders, `.glb` modular landmarks/trees/tent/boulders, wet-mud trails, and Jolt trimesh-raycast grounding across all 5 biomes (`5` Golden Frame biome screenshots + 60 FPS Forward+ check).
+3. **Stage 2/3 Pre-Rigging Gate (Before Blender Character Sculpting/Rigging):**
+   - Pull **1 official *K-Pop Demon Hunters* fast fight/action clip** (`ffmpeg` frame sheet) to lock stepped attack timing (`anticipation -> snap -> on-twos hold`) vs soft empathetic Sanctuary idle poses.
+   - Pull **frame-wise behavior & locomotion studies of *Crysis 2 / Crysis 3* Ceph Aliens (Stalkers & Grunts)** to capture animalistic weight shifts, erratic tall-grass flanking darts, crouched pounces, and vertical perch leaps across the **4 shared chunky sculpted planar `.glb` primate rigs**.

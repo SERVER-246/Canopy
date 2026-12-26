@@ -1,15 +1,25 @@
 shader_type spatial;
 render_mode cull_back, depth_draw_opaque;
 
-// Tier 1 Look-Dev Terrain & Carved Wet-Mud Trail Shader (Crysis 2/3 Remastered x KPDH)
-// - World-space procedural humus, leaf litter, slope moss, and S-curve wet-mud tactical footpath
-// - Dynamic rain/puddle roughness (0.86 dry -> 0.16 wet puddles) + micro-ripple normals
-// - Moving dappled canopy leaf-shadow projection + #101417 anti-black-crush floor
-// - Act III cold indigo Thermal mode support
+// Stage 1A-v2 Tactile Stylized-PBR Terrain & Wet-Mud Trail Shader
+// Uses real CC0 scanned Poly Haven 1K PBR maps (mud, forest leaf-litter, basalt rock)
+// with dual-scale anti-tiling, puddle roughness drop, moving canopy dapple, and #101417 floor.
+
+uniform sampler2D mud_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D mud_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D mud_orm_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform sampler2D litter_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D litter_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D litter_orm_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform sampler2D rock_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rock_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rock_orm_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 
 uniform float weather_wetness : hint_range(0.0, 1.0) = 0.28;
 uniform vec3 sun_dir_world = vec3(0.35, -0.74, 0.57);
-uniform float dapple_strength : hint_range(0.0, 1.0) = 0.42;
+uniform float dapple_strength : hint_range(0.0, 1.0) = 0.45;
 uniform float thermal_mode : hint_range(0.0, 1.0) = 0.0;
 uniform float water_level_y = -0.35;
 
@@ -26,20 +36,20 @@ float noise2(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+	return mix(
+		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+		f.y
+	);
 }
 
 float fbm2(vec2 p) {
 	float v = 0.0;
-	float amp = 0.5;
-	for (int i = 0; i < 4; i++) {
-		v += amp * noise2(p);
+	float a = 0.5;
+	for (int i = 0; i < 3; i++) {
+		v += a * noise2(p);
 		p = p * 2.03 + vec2(17.1, 31.7);
-		amp *= 0.5;
+		a *= 0.5;
 	}
 	return v;
 }
@@ -56,58 +66,65 @@ void vertex() {
 void fragment() {
 	if (thermal_mode > 0.5) {
 		float contour = fbm2(v_world_pos.xz * 0.35);
-		ALBEDO = mix(vec3(0.035, 0.065, 0.145), vec3(0.075, 0.130, 0.245), contour);
+		ALBEDO = mix(vec3(0.032, 0.060, 0.138), vec3(0.072, 0.125, 0.235), contour);
 		ROUGHNESS = 0.92;
 		METALLIC = 0.0;
 	} else {
-		float n_macro = fbm2(v_world_pos.xz * 0.22);
-		float n_detail = fbm2(v_world_pos.xz * 1.85);
-		float n_micro = noise2(v_world_pos.xz * 9.5);
+		float n_macro = fbm2(v_world_pos.xz * 0.24);
+		vec2 uv_a = v_world_pos.xz * 0.48;
+		vec2 uv_b = vec2(v_world_pos.x * 0.19 - v_world_pos.z * 0.14, v_world_pos.x * 0.14 + v_world_pos.z * 0.19);
 
-		// Curved wet-mud footpath mask
+		// Sample scanned mud, forest leaf-litter & slope basalt rock
+		vec3 mud_col = mix(texture(mud_albedo_tex, uv_a).rgb, texture(mud_albedo_tex, uv_b).rgb, 0.35) * vec3(0.62, 0.58, 0.52);
+		vec3 mud_nrm = normalize(mix(texture(mud_normal_tex, uv_a).rgb, texture(mud_normal_tex, uv_b).rgb, 0.35) * 2.0 - 1.0);
+		vec3 mud_orm = texture(mud_orm_tex, uv_a).rgb;
+
+		vec3 lit_col = mix(texture(litter_albedo_tex, uv_a * 0.9).rgb, texture(litter_albedo_tex, uv_b * 1.1).rgb, 0.4) * vec3(0.58, 0.68, 0.50);
+		vec3 lit_nrm = normalize(texture(litter_normal_tex, uv_a * 0.9).rgb * 2.0 - 1.0);
+		vec3 lit_orm = texture(litter_orm_tex, uv_a * 0.9).rgb;
+
+		vec3 rck_col = texture(rock_albedo_tex, uv_a * 0.55).rgb * vec3(0.55, 0.58, 0.56);
+		vec3 rck_nrm = normalize(texture(rock_normal_tex, uv_a * 0.55).rgb * 2.0 - 1.0);
+		vec3 rck_orm = texture(rock_orm_tex, uv_a * 0.55).rgb;
+
+		// Blend masks: S-curve wet-mud footpath, lush moss tint, and steep basalt slope
 		float dist_trail = abs(v_world_pos.x - trail_center_x(v_world_pos.z));
-		float trail_mask = 1.0 - smoothstep(1.35, 3.15, dist_trail + (n_macro - 0.5) * 0.9);
+		float trail_mask = 1.0 - smoothstep(1.15, 2.75, dist_trail + (n_macro - 0.5) * 0.85);
+		float slope_rock = 1.0 - smoothstep(0.68, 0.90, clamp(v_world_normal.y, 0.0, 1.0));
+		float moss_patch = smoothstep(0.45, 0.78, n_macro) * (1.0 - trail_mask) * (1.0 - slope_rock);
 
-		// Boot-track / rut puddles along trail + low marsh bank capillary soak
-		float rut = smoothstep(0.52, 0.78, noise2(vec2(v_world_pos.x * 3.2, v_world_pos.z * 1.4))) * trail_mask;
-		float bank_soak = 1.0 - smoothstep(water_level_y - 0.05, water_level_y + 0.48, v_world_pos.y);
-		float puddle_mask = clamp(max(rut * (0.45 + 0.55 * weather_wetness), bank_soak * 0.85) + weather_wetness * 0.32 * smoothstep(0.56, 0.80, n_macro), 0.0, 1.0);
+		// Boot-rut & marsh-bank puddles
+		float rut = smoothstep(0.48, 0.76, noise2(vec2(v_world_pos.x * 3.0, v_world_pos.z * 1.3))) * trail_mask;
+		float bank_soak = 1.0 - smoothstep(water_level_y - 0.05, water_level_y + 0.52, v_world_pos.y);
+		float puddle_mask = clamp(max(rut * (0.48 + 0.52 * weather_wetness), bank_soak * 0.88) + weather_wetness * 0.35 * smoothstep(0.52, 0.78, n_macro), 0.0, 1.0);
 
-		// Off-trail humus, olive moss, and fallen bamboo/leaf litter flecks
-		vec3 humus_col = vec3(0.085, 0.118, 0.092);
-		vec3 moss_col = vec3(0.145, 0.235, 0.125);
-		vec3 litter_col = vec3(0.215, 0.185, 0.110);
-		vec3 mud_dry = vec3(0.165, 0.132, 0.098);
-		vec3 mud_wet = vec3(0.072, 0.062, 0.052);
+		vec3 off_trail_col = mix(lit_col, lit_col * vec3(0.55, 0.95, 0.52), moss_patch * 0.75);
+		off_trail_col = mix(off_trail_col, rck_col, slope_rock);
 
-		float slope_up = clamp(v_world_normal.y, 0.0, 1.0);
-		float moss_blend = smoothstep(0.38, 0.74, n_macro) * smoothstep(0.72, 0.98, slope_up) * (1.0 - trail_mask);
-		float litter_blend = smoothstep(0.64, 0.86, n_detail) * (1.0 - trail_mask) * 0.65;
+		vec3 col = mix(off_trail_col, mud_col, trail_mask);
+		col *= mix(1.0, 0.56, puddle_mask * 0.75 + weather_wetness * 0.25);
 
-		vec3 ground_col = mix(humus_col, moss_col, moss_blend);
-		ground_col = mix(ground_col, litter_col, litter_blend);
-		vec3 trail_col = mix(mud_dry, mud_wet, clamp(0.45 + weather_wetness * 0.55 + puddle_mask * 0.4, 0.0, 1.0));
-		vec3 base_col = mix(ground_col, trail_col, trail_mask);
-		base_col = mix(base_col, mud_wet * 0.88, puddle_mask * 0.65);
-		base_col *= (0.88 + 0.24 * n_micro);
+		vec3 t_nrm = mix(mix(lit_nrm, rck_nrm, slope_rock), mud_nrm, trail_mask);
+		t_nrm = mix(t_nrm, vec3(0.0, 0.0, 1.0), puddle_mask * 0.82); // Standing water flattens soil pores into glossy mirror!
 
-		// Moving dappled canopy leaf-shadow mask projected from swaying upper foliage
+		vec3 orm = mix(mix(lit_orm, rck_orm, slope_rock), mud_orm, trail_mask);
+
+		// Swaying dappled leaf-filtered sunlight projection
 		vec2 sun_offset = sun_dir_world.xz / max(abs(sun_dir_world.y), 0.25);
-		vec2 canopy_uv = (v_world_pos.xz - sun_offset * 12.0) * 0.24;
-		vec2 sway = vec2(sin(TIME * 0.85 + v_world_pos.z * 0.12), cos(TIME * 0.71 + v_world_pos.x * 0.11)) * 0.32;
-		float leaf_gaps = smoothstep(0.36, 0.68, fbm2(canopy_uv + sway));
-		float dapple = mix(1.0, mix(0.58, 1.24, leaf_gaps), dapple_strength);
+		vec2 canopy_uv = (v_world_pos.xz - sun_offset * 11.0) * 0.32;
+		vec2 sway = vec2(sin(TIME * 0.85 + v_world_pos.z * 0.14), cos(TIME * 0.71 + v_world_pos.x * 0.13)) * 0.28;
+		float leaf_gaps = smoothstep(0.38, 0.66, fbm2(canopy_uv + sway));
+		float dapple = mix(1.0, mix(0.54, 1.28, leaf_gaps), dapple_strength);
 
-		// Enforce #101417 anti-black-crush floor
-		ALBEDO = max(base_col * dapple, vec3(0.063, 0.078, 0.090));
-		ROUGHNESS = clamp(mix(0.88, 0.15, puddle_mask) - weather_wetness * 0.22, 0.12, 0.94);
-		SPECULAR = mix(0.35, 0.72, puddle_mask);
+		ALBEDO = max(col * dapple, vec3(0.055, 0.070, 0.080));
+		AO = mix(1.0, orm.r, 0.88);
+		AO_LIGHT_AFFECT = 0.65;
+		ROUGHNESS = clamp(mix(orm.g * 0.98, 0.11, puddle_mask) - weather_wetness * 0.20, 0.09, 0.95);
+		SPECULAR = mix(0.42, 0.86, puddle_mask);
 		METALLIC = 0.0;
 
-		// Subtle micro-normal perturbation (soil grit vs rain puddle ripples)
-		float ripple = sin(length(v_world_pos.xz * 7.0) - TIME * 5.5) * weather_wetness * puddle_mask * 0.06;
-		float bump_x = (noise2(v_world_pos.xz * 6.0 + vec2(0.08, 0.0)) - n_detail) * (1.0 - puddle_mask * 0.75) * 0.35 + ripple;
-		float bump_z = (noise2(v_world_pos.xz * 6.0 + vec2(0.0, 0.08)) - n_detail) * (1.0 - puddle_mask * 0.75) * 0.35 + ripple;
-		NORMAL = normalize(NORMAL + vec3(bump_x, 0.0, bump_z));
+		// Apply scanned surface normal relief in view space
+		vec3 world_perturbed = normalize(v_world_normal + vec3(t_nrm.x, 0.0, t_nrm.y) * 0.78);
+		NORMAL = normalize((VIEW_MATRIX * vec4(world_perturbed, 0.0)).xyz);
 	}
 }

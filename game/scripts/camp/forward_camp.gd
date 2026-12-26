@@ -195,6 +195,12 @@ func _resolve_airdrop_landing_pos(drop_origin: Vector3, near_player_airdrop: boo
 	var scatter := 4.5 if near_player_airdrop else 3.0
 	var landing_pos := drop_origin + Vector3(randf_range(-scatter, scatter), 0.0, randf_range(-scatter, scatter))
 	if near_player_airdrop and is_inside_tree() and get_world_3d() != null and get_tree().current_scene is PelagusIslandBuilder:
+		# Nudge clear of active Forward Camp Tent eave so random scatter near camp doesn't false-positive as a cave roof
+		if Vector2(landing_pos.x - global_position.x, landing_pos.z - global_position.z).length() < 3.4:
+			var out_dir := Vector2(landing_pos.x - global_position.x, landing_pos.z - global_position.z)
+			out_dir = out_dir.normalized() if out_dir.length_squared() > 0.01 else Vector2(1.0, 0.0)
+			landing_pos.x = global_position.x + out_dir.x * 3.8
+			landing_pos.z = global_position.z + out_dir.y * 3.8
 		var sky_from := Vector3(landing_pos.x, PelagusIslandBuilder.sample_height(landing_pos.x, landing_pos.z) + 2.0, landing_pos.z)
 		var sky_q := PhysicsRayQueryParameters3D.create(sky_from, sky_from + Vector3.UP * 36.0)
 		sky_q.collision_mask = 1
@@ -310,6 +316,12 @@ func order_supply_pod(item_id: String, drop_origin: Vector3, near_player_airdrop
 
 	# O13: Field Air-Drops check open sky above drop point & snap to dry ground if near deep water!
 	if near_player_airdrop and is_inside_tree() and get_world_3d() != null and get_tree().current_scene is PelagusIslandBuilder:
+		# Nudge clear of active Forward Camp Tent eave so random scatter near camp doesn't false-positive as a cave roof
+		if Vector2(landing_pos.x - global_position.x, landing_pos.z - global_position.z).length() < 3.4:
+			var out_dir := Vector2(landing_pos.x - global_position.x, landing_pos.z - global_position.z)
+			out_dir = out_dir.normalized() if out_dir.length_squared() > 0.01 else Vector2(1.0, 0.0)
+			landing_pos.x = global_position.x + out_dir.x * 3.8
+			landing_pos.z = global_position.z + out_dir.y * 3.8
 		var sky_from := Vector3(landing_pos.x, PelagusIslandBuilder.sample_height(landing_pos.x, landing_pos.z) + 2.0, landing_pos.z)
 		var sky_q := PhysicsRayQueryParameters3D.create(sky_from, sky_from + Vector3.UP * 36.0)
 		sky_q.collision_mask = 1
