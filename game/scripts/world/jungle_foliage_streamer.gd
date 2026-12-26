@@ -20,11 +20,16 @@ const REGROW_FULL_SEC: float = 720.0 # Continuous 12-minute real-time organic re
 const DISTURBANCE_DECAY_SEC: float = 480.0
 
 var wind_shader: Shader = null
+var _grass_shader_mat: ShaderMaterial = null
+var _fern_shader_mat: ShaderMaterial = null
+var _vine_shader_mat: ShaderMaterial = null
 var _grass_mesh: Mesh = null
 var _fern_mesh: Mesh = null
 var _shrub_mesh: Mesh = null
 var _bamboo_cut_mesh: Mesh = null
 var _vine_cut_mesh: Mesh = null
+var _blast_wake := Vector4(0.0, 0.0, 0.0, 0.0)
+var _blast_wake_timer: float = 0.0
 
 var _loaded_chunks: Dictionary = {} ## Vector2i -> Node3D
 var _pending_chunks: Array[Vector2i] = []
@@ -47,9 +52,21 @@ func _ready() -> void:
 	add_to_group("foliage_streamer")
 	if ResourceLoader.exists("res://shaders/wind_foliage.gdshader"):
 		wind_shader = ResourceLoader.load("res://shaders/wind_foliage.gdshader") as Shader
+	if has_node("/root/EventBus") and get_node("/root/EventBus").has_signal("weapon_fired"):
+		get_node("/root/EventBus").weapon_fired.connect(_on_weapon_fired_blast_wake)
 	_build_shared_foliage_meshes()
 	_populate_cuttable_jungle_brush()
 	update_chunks_around(_get_focus_world_position(), true)
+
+
+func _on_weapon_fired_blast_wake(weapon_id: String, world_pos: Vector3, loudness: float) -> void:
+	if loudness >= 18.0 or weapon_id in ["pump_shotgun", "auto_shotgun", "frag_grenade", "wp_launcher"]:
+		register_blast_wake(world_pos, clampf(1.6 + loudness * 0.025, 1.8, 3.8))
+
+
+func register_blast_wake(world_pos: Vector3, radius_m: float = 2.6) -> void:
+	_blast_wake = Vector4(world_pos.x, world_pos.y, world_pos.z, radius_m)
+	_blast_wake_timer = 0.65
 
 
 func _add_leaf_card_quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, uv_y0: float, uv_y1: float) -> void:
@@ -148,32 +165,148 @@ func _build_broadleaf_shrub_mesh(mat: Material) -> ArrayMesh:
 	return m
 
 
+func _build_curved_alpha_grass_mesh(mat: Material) -> ArrayMesh:
+	# 2 crossed 4-segment curved ALPHA_SCISSOR sawgrass fan cards (1.45m - 1.95m eye-level stalks!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for c: int in range(2):
+		var ang: float = float(c) * (PI * 0.5) + 0.25
+		var side := Vector3(cos(ang), 0.0, sin(ang))
+		var perp := Vector3(-sin(ang), 0.0, cos(ang))
+		var half_w: float = 0.46
+		var segs: int = 4
+		for s: int in range(segs):
+			var t0: float = float(s) / float(segs)
+			var t1: float = float(s + 1) / float(segs)
+			var h0: float = t0 * 1.48
+			var h1: float = t1 * 1.48
+			var c0: Vector3 = Vector3(0.0, h0, 0.0) + perp * (t0 * t0 * 0.16)
+			var c1: Vector3 = Vector3(0.0, h1, 0.0) + perp * (t1 * t1 * 0.16)
+			var nrm: Vector3 = (perp + Vector3(0.0, 0.55, 0.0)).normalized()
+			var p00: Vector3 = c0 - side * half_w
+			var p10: Vector3 = c0 + side * half_w
+			var p01: Vector3 = c1 - side * half_w
+			var p11: Vector3 = c1 + side * half_w
+			st.set_normal(nrm); st.set_uv(Vector2(0.02, 1.0 - t0)); st.add_vertex(p00)
+			st.set_normal(nrm); st.set_uv(Vector2(0.98, 1.0 - t0)); st.add_vertex(p10)
+			st.set_normal(nrm); st.set_uv(Vector2(0.02, 1.0 - t1)); st.add_vertex(p01)
+			st.set_normal(nrm); st.set_uv(Vector2(0.98, 1.0 - t0)); st.add_vertex(p10)
+			st.set_normal(nrm); st.set_uv(Vector2(0.98, 1.0 - t1)); st.add_vertex(p11)
+			st.set_normal(nrm); st.set_uv(Vector2(0.02, 1.0 - t1)); st.add_vertex(p01)
+	var m := st.commit()
+	m.surface_set_material(0, mat)
+	return m
+
+
+func _build_alpha_fern_rosette_mesh(mat: Material, radius_scale: float = 1.0, height_scale: float = 1.0) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i: int in range(6):
+		var ang: float = float(i) * (TAU / 6.0) + (0.18 if (i % 2 == 0) else -0.12)
+		var fwd := Vector3(cos(ang), 0.0, sin(ang))
+		var side := Vector3(-sin(ang), 0.0, cos(ang))
+		var w: float = 0.38 * radius_scale
+		var p0 := Vector3(0.0, 0.02, 0.0)
+		var p1 := fwd * (0.46 * radius_scale) + Vector3(0.0, 0.48 * height_scale, 0.0)
+		var p2 := fwd * (0.96 * radius_scale) + Vector3(0.0, 0.24 * height_scale, 0.0)
+		var nrm := Vector3(0.0, 0.92, 0.0)
+		for seg: int in range(2):
+			var c_a: Vector3 = p0 if seg == 0 else p1
+			var c_b: Vector3 = p1 if seg == 0 else p2
+			var uv_y0: float = 1.0 if seg == 0 else 0.5
+			var uv_y1: float = 0.5 if seg == 0 else 0.02
+			var a_l: Vector3 = c_a - side * w
+			var a_r: Vector3 = c_a + side * w
+			var b_l: Vector3 = c_b - side * w
+			var b_r: Vector3 = c_b + side * w
+			st.set_normal(nrm); st.set_uv(Vector2(0.0, uv_y0)); st.add_vertex(a_l)
+			st.set_normal(nrm); st.set_uv(Vector2(1.0, uv_y0)); st.add_vertex(a_r)
+			st.set_normal(nrm); st.set_uv(Vector2(0.0, uv_y1)); st.add_vertex(b_l)
+			st.set_normal(nrm); st.set_uv(Vector2(1.0, uv_y0)); st.add_vertex(a_r)
+			st.set_normal(nrm); st.set_uv(Vector2(1.0, uv_y1)); st.add_vertex(b_r)
+			st.set_normal(nrm); st.set_uv(Vector2(0.0, uv_y1)); st.add_vertex(b_l)
+	var m := st.commit()
+	m.surface_set_material(0, mat)
+	return m
+
+
+func _build_crossed_liana_card_mesh(mat: Material) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for c: int in range(2):
+		var ang := float(c) * (PI * 0.5)
+		var side := Vector3(cos(ang), 0.0, sin(ang)) * 0.55
+		var nrm := Vector3(-sin(ang), 0.0, cos(ang))
+		var p0 := -side + Vector3(0.0, -2.1, 0.0)
+		var p1 := side + Vector3(0.0, -2.1, 0.0)
+		var p2 := side + Vector3(0.0, 2.1, 0.0)
+		var p3 := -side + Vector3(0.0, 2.1, 0.0)
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p1)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p2)
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p2)
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p3)
+	var m := st.commit()
+	m.surface_set_material(0, mat)
+	return m
+
+
 func _build_shared_foliage_meshes() -> void:
-	# 1) Crossed tapered blade cluster for lush waist-high jungle grass (base anchored at y=0, UV.y=0)
+	var is_headless := DisplayServer.get_name().to_lower().contains("headless")
+	if not is_headless and ResourceLoader.exists("res://shaders/lookdev_tall_grass.gdshader") and ResourceLoader.exists("res://shaders/lookdev_botanical_alpha.gdshader"):
+		_grass_shader_mat = ShaderMaterial.new()
+		_grass_shader_mat.shader = load("res://shaders/lookdev_tall_grass.gdshader") as Shader
+		_grass_shader_mat.set_shader_parameter("grass_albedo_tex", load("res://assets/textures/botanical/tall_grass_reed_tuft_albedo.png") as Texture2D)
+		_grass_shader_mat.set_shader_parameter("grass_normal_tex", load("res://assets/textures/botanical/tall_grass_reed_tuft_normal.png") as Texture2D)
+
+		var bot_sh := load("res://shaders/lookdev_botanical_alpha.gdshader") as Shader
+		_fern_shader_mat = ShaderMaterial.new()
+		_fern_shader_mat.shader = bot_sh
+		_fern_shader_mat.set_shader_parameter("foliage_albedo_tex", load("res://assets/textures/botanical/tropical_fern_frond_albedo.png") as Texture2D)
+		_fern_shader_mat.set_shader_parameter("foliage_normal_tex", load("res://assets/textures/botanical/tropical_fern_frond_normal.png") as Texture2D)
+		_fern_shader_mat.set_shader_parameter("wind_sway_amp", 0.13)
+
+		_vine_shader_mat = ShaderMaterial.new()
+		_vine_shader_mat.shader = bot_sh
+		_vine_shader_mat.set_shader_parameter("foliage_albedo_tex", load("res://assets/textures/botanical/hanging_liana_vine_albedo.png") as Texture2D)
+		_vine_shader_mat.set_shader_parameter("foliage_normal_tex", load("res://assets/textures/botanical/hanging_liana_vine_normal.png") as Texture2D)
+		_vine_shader_mat.set_shader_parameter("wind_sway_amp", 0.25)
+
+		_grass_mesh = _build_curved_alpha_grass_mesh(_grass_shader_mat)
+		_fern_mesh = _build_alpha_fern_rosette_mesh(_fern_shader_mat, 1.0, 1.0)
+		_shrub_mesh = _build_alpha_fern_rosette_mesh(_fern_shader_mat, 1.32, 1.45)
+
+		var bam := CylinderMesh.new()
+		bam.top_radius = 0.085
+		bam.bottom_radius = 0.11
+		bam.height = 4.8
+		bam.radial_segments = 8
+		bam.material = _make_wind_material(Color(0.32, 0.50, 0.19), 0.12, 1.5)
+		_bamboo_cut_mesh = bam
+		_vine_cut_mesh = _build_crossed_liana_card_mesh(_vine_shader_mat)
+		return
+
+	# Headless lightweight fallback meshes
 	_grass_mesh = _build_grass_tuft_mesh(_make_wind_material(Color(0.16, 0.38, 0.13), 0.28, 2.1))
-
-	# 2) Splayed multi-frond tropical fern rosette (crossed leaf cards, zero sphere melons)
 	_fern_mesh = _build_fern_rosette_mesh(_make_wind_material(Color(0.13, 0.34, 0.12), 0.20, 1.7))
-
-	# 3) Dense waist/chest-high broad-leaf rainforest shrub (multi-tiered leaf cards, real crouch stealth cover!)
 	_shrub_mesh = _build_broadleaf_shrub_mesh(_make_wind_material(Color(0.10, 0.28, 0.11), 0.15, 1.4))
 
-	# 4) Cuttable bamboo culm & hanging vine meshes
-	var bam := CylinderMesh.new()
-	bam.top_radius = 0.085
-	bam.bottom_radius = 0.11
-	bam.height = 4.8
-	bam.radial_segments = 7
-	bam.material = _make_wind_material(Color(0.28, 0.46, 0.16), 0.12, 1.5)
-	_bamboo_cut_mesh = bam
+	var bam_h := CylinderMesh.new()
+	bam_h.top_radius = 0.085
+	bam_h.bottom_radius = 0.11
+	bam_h.height = 4.8
+	bam_h.radial_segments = 7
+	bam_h.material = _make_wind_material(Color(0.28, 0.46, 0.16), 0.12, 1.5)
+	_bamboo_cut_mesh = bam_h
 
-	var vine := CylinderMesh.new()
-	vine.top_radius = 0.045
-	vine.bottom_radius = 0.035
-	vine.height = 4.2
-	vine.radial_segments = 6
-	vine.material = _make_wind_material(Color(0.18, 0.32, 0.14), 0.32, 1.9)
-	_vine_cut_mesh = vine
+	var vine_h := CylinderMesh.new()
+	vine_h.top_radius = 0.045
+	vine_h.bottom_radius = 0.035
+	vine_h.height = 4.2
+	vine_h.radial_segments = 6
+	vine_h.material = _make_wind_material(Color(0.18, 0.32, 0.14), 0.32, 1.9)
+	_vine_cut_mesh = vine_h
 
 
 func _make_wind_material(col: Color, strength: float, speed: float) -> Material:
@@ -312,6 +445,68 @@ func _physics_process(delta: float) -> void:
 		var time_mult: float = GameState.REST_TIME_MULTIPLIER if (has_node("/root/GameState") and GameState.is_resting) else 1.0
 		step_regrowth_and_disturbance(dt * time_mult)
 
+	_sync_foliage_wakes_and_atmosphere(delta)
+
+
+func _sync_foliage_wakes_and_atmosphere(delta: float) -> void:
+	if _grass_shader_mat == null or not is_inside_tree():
+		return
+	if _blast_wake_timer > 0.0:
+		_blast_wake_timer = maxf(0.0, _blast_wake_timer - delta)
+		if _blast_wake_timer <= 0.0:
+			_blast_wake = Vector4(0.0, 0.0, 0.0, 0.0)
+
+	var focus := _get_focus_world_position()
+	var wakes: Array[Vector4] = []
+	wakes.resize(8)
+	for wi: int in range(8):
+		wakes[wi] = Vector4(0.0, 0.0, 0.0, 0.0)
+
+	var players := get_tree().get_nodes_in_group("player")
+	if not players.is_empty() and players[0] is Node3D:
+		var p_node := players[0] as Node3D
+		var p_rad := 1.40
+		if p_node is PlayerController and ((p_node as PlayerController).is_sliding or (p_node as PlayerController).is_crouching):
+			p_rad = 1.85 if (p_node as PlayerController).is_sliding else 1.50
+		wakes[0] = Vector4(p_node.global_position.x, p_node.global_position.y, p_node.global_position.z, p_rad)
+
+	# Slots 1..6: Nearest active ground primates physically part eye-level tall grass stalks as they stalk!
+	var slot_idx: int = 1
+	for n: Node in get_tree().get_nodes_in_group("primates"):
+		if slot_idx >= 7:
+			break
+		if n is PrimateAgent:
+			var ape := n as PrimateAgent
+			if ape.state == PrimateAgent.AIState.DEAD or ape.is_on_canopy:
+				continue
+			if ape.global_position.distance_to(focus) <= 56.0:
+				var a_rad := 1.72 if (ape.profile != null and ape.profile.taxonomic_group in ["Gorilla", "Orangutan"]) else 1.32
+				wakes[slot_idx] = Vector4(ape.global_position.x, ape.global_position.y, ape.global_position.z, a_rad)
+				slot_idx += 1
+
+	wakes[7] = _blast_wake
+	_grass_shader_mat.set_shader_parameter("entity_wakes", wakes)
+
+	var scene := get_tree().current_scene
+	if scene is PelagusIslandBuilder:
+		var pib := scene as PelagusIslandBuilder
+		var rain_w := pib.weather_controller.rain_intensity if pib.weather_controller != null else 0.0
+		var wind_m := pib.weather_controller.wind_gust_multiplier if pib.weather_controller != null else 1.0
+		var therm := 1.0 if (pib.thermal_optics != null and pib.thermal_optics.is_thermal_enabled) else 0.0
+		var sun_dir := (-pib.sun_light.global_transform.basis.z) if pib.sun_light != null else Vector3(0.35, -0.74, 0.57)
+		var day_f := GameState.get_daylight_factor() if has_node("/root/GameState") else 0.8
+		var wet := maxf(0.18, rain_w)
+		_grass_shader_mat.set_shader_parameter("weather_wetness", wet)
+		_grass_shader_mat.set_shader_parameter("wind_strength", 0.32 * wind_m)
+		_grass_shader_mat.set_shader_parameter("sun_dir_world", sun_dir)
+		_grass_shader_mat.set_shader_parameter("dapple_strength", 0.38 * day_f * (1.0 - rain_w * 0.7))
+		_grass_shader_mat.set_shader_parameter("thermal_mode", therm)
+		for b_sm: ShaderMaterial in [_fern_shader_mat, _vine_shader_mat]:
+			if b_sm != null:
+				b_sm.set_shader_parameter("weather_wetness", wet)
+				b_sm.set_shader_parameter("sun_dir_world", sun_dir)
+				b_sm.set_shader_parameter("thermal_mode", therm)
+
 
 func _get_focus_world_position() -> Vector3:
 	if is_inside_tree() and get_viewport() != null:
@@ -437,7 +632,7 @@ func _attach_mm(parent: Node3D, mesh: Mesh, xfs: Array[Transform3D], vis_end: fl
 		mm.set_instance_transform(idx, xfs[idx])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if vis_end >= 80.0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.visibility_range_end = vis_end
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	parent.add_child(mmi)

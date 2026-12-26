@@ -22,11 +22,14 @@ var rain_intensity: float = 0.0 ## [0.0 .. 1.0]
 var wind_gust_multiplier: float = 1.0
 var thunder_mask_remaining_sec: float = 0.0
 var lightning_flash_energy: float = 0.0
+var is_player_sheltered: bool = false ## Immersion #1: True under Tent, Bunker, Viaduct, Watchtower deck, or Caves!
+var exposed_wetness: float = 0.0 ## Smoothly rises outdoors in rain, dries out under overhead shelter!
 
 var _state_timer_sec: float = 115.0
 var _thunder_timer_sec: float = 18.0
 var _rain_sfx_timer: float = 0.0
 var _mud_wash_accum_sec: float = 0.0
+var _shelter_probe_timer: float = 0.0
 var _rain_particles: GPUParticles3D = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -51,19 +54,20 @@ func _build_rain_particles() -> void:
 	_rain_particles.emitting = false
 
 	var pmat := ParticleProcessMaterial.new()
+	pmat.particle_flag_align_y = true
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	pmat.emission_box_extents = Vector3(22.0, 1.5, 22.0)
-	pmat.direction = Vector3(-0.14, -1.0, 0.08).normalized()
-	pmat.spread = 2.5
-	pmat.initial_velocity_min = 24.0
-	pmat.initial_velocity_max = 30.0
-	pmat.gravity = Vector3(0.0, -9.8, 0.0)
+	pmat.direction = Vector3(-0.19, -1.0, 0.11).normalized()
+	pmat.spread = 2.2
+	pmat.initial_velocity_min = 25.0
+	pmat.initial_velocity_max = 31.0
+	pmat.gravity = Vector3(-1.4, -9.8, 0.8)
 	_rain_particles.process_material = pmat
 
 	var drop_mesh := BoxMesh.new()
-	drop_mesh.size = Vector3(0.016, 0.82, 0.016)
+	drop_mesh.size = Vector3(0.011, 0.88, 0.011)
 	var dmat := StandardMaterial3D.new()
-	dmat.albedo_color = Color(0.72, 0.82, 0.92, 0.42)
+	dmat.albedo_color = Color(0.76, 0.85, 0.94, 0.30)
 	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	drop_mesh.material = dmat
@@ -113,7 +117,8 @@ func step_weather(delta: float) -> void:
 			var cam := get_viewport().get_camera_3d() if is_inside_tree() and get_viewport() != null else null
 			var pos := cam.global_position if cam != null else global_position
 			if has_node("/root/AudioDirector"):
-				get_node("/root/AudioDirector").play_cue("rain_ambience", pos, 0.18)
+				var rain_vol := 0.09 if is_player_sheltered else 0.18
+				get_node("/root/AudioDirector").play_cue("rain_ambience", pos, rain_vol)
 
 		# Locked Q3.5b: Continuous heavy downpour washes wet-mud thermal camo off outdoor Tapanuli Orangutans!
 		_mud_wash_accum_sec += delta
@@ -123,11 +128,43 @@ func step_weather(delta: float) -> void:
 	else:
 		_mud_wash_accum_sec = 0.0
 
+	# Immersion #1: Probe overhead solid roofs (Tent, Bunker, Viaduct Arch, Caves) so rain stays outside!
+	_shelter_probe_timer -= delta
+	var active_cam := get_viewport().get_camera_3d() if (is_inside_tree() and get_viewport() != null) else null
+	if _shelter_probe_timer <= 0.0 and active_cam != null and get_world_3d() != null and get_world_3d().direct_space_state != null:
+		_shelter_probe_timer = 0.16
+		var probe_from := active_cam.global_position + Vector3(0.0, 0.15, 0.0)
+		var in_deep_cave := probe_from.distance_to(Vector3(210.0, 16.0, -55.0)) < 17.5 or probe_from.distance_to(Vector3(0.0, 50.0, -475.0)) < 20.5
+		if in_deep_cave:
+			is_player_sheltered = true
+		else:
+			var rq := PhysicsRayQueryParameters3D.create(probe_from, probe_from + Vector3(0.0, 19.0, 0.0), 1)
+			var players := get_tree().get_nodes_in_group("player")
+			if not players.is_empty() and players[0] is CollisionObject3D:
+				rq.exclude = [(players[0] as CollisionObject3D).get_rid()]
+			var hit := get_world_3d().direct_space_state.intersect_ray(rq)
+			is_player_sheltered = (not hit.is_empty() and hit["collider"] is StaticBody3D and (hit["normal"] as Vector3).y < -0.32)
+
+	var target_wet := 0.0 if is_player_sheltered else rain_intensity
+	var wet_rate := 0.22 if is_player_sheltered else 0.42
+	exposed_wetness = move_toward(exposed_wetness, target_wet, delta * wet_rate)
+
 	if _rain_particles != null and is_inside_tree():
-		var active_cam := get_viewport().get_camera_3d() if get_viewport() != null else null
 		if active_cam != null:
-			_rain_particles.global_position = active_cam.global_position + Vector3(0.0, 14.0, 0.0)
-		_rain_particles.emitting = rain_intensity >= 0.25
+			var in_deep_cave_now := active_cam.global_position.distance_to(Vector3(210.0, 16.0, -55.0)) < 16.0 or active_cam.global_position.distance_to(Vector3(0.0, 50.0, -475.0)) < 18.5
+			if is_player_sheltered:
+				# Offset emitter forward outside the doorway/arch so player sees rain curtain outside while staying dry inside!
+				var fwd_flat := -active_cam.global_transform.basis.z
+				fwd_flat.y = 0.0
+				if fwd_flat.length_squared() < 0.01:
+					fwd_flat = Vector3.FORWARD
+				_rain_particles.global_position = active_cam.global_position + fwd_flat.normalized() * 25.5 + Vector3(0.0, 14.0, 0.0)
+				_rain_particles.emitting = (rain_intensity >= 0.25 and not in_deep_cave_now)
+			else:
+				_rain_particles.global_position = active_cam.global_position + Vector3(0.0, 14.0, 0.0)
+				_rain_particles.emitting = rain_intensity >= 0.25
+		else:
+			_rain_particles.emitting = rain_intensity >= 0.25
 
 
 func trigger_thunderclap() -> void:

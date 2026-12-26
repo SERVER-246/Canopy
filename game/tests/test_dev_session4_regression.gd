@@ -12,6 +12,7 @@ func run_all(scene_tree: SceneTree, game_state: Node, blackboard: Node) -> void:
 	_test_rv07_rainstorm_gunshot_muffle(scene_tree, game_state, blackboard)
 	_test_rv30_rv23_esc_modal_stack_and_map_input_block(scene_tree, game_state, blackboard)
 	_test_rv33_rv20_rv17_rv25_tower_profile_camp_ending(scene_tree, game_state, blackboard)
+	_test_stage1b_full_island_rollout_contracts(scene_tree, game_state, blackboard)
 
 
 func _test_rv27_stolen_item_drop(scene_tree: SceneTree, game_state: Node, blackboard: Node) -> void:
@@ -314,5 +315,111 @@ func _test_rv33_rv20_rv17_rv25_tower_profile_camp_ending(scene_tree: SceneTree, 
 
 	scene_tree.paused = false
 	GameState.active_ending_id = ""
+	scene_tree.root.remove_child(island)
+	island.free()
+
+
+func _test_stage1b_full_island_rollout_contracts(scene_tree: SceneTree, game_state: Node, blackboard: Node) -> void:
+	game_state.reset_campaign()
+	blackboard.initialize_island()
+
+	# 1) Locked Economy, Clock Normalization & Alpha Sample Total Payouts
+	assert_eq(game_state.credits, 200, "Stage1B: Starting credits locked at $200")
+	assert_approx(CampGenerator.MAX_FUEL_SEC, 1080.0, 0.01, "Stage1B: CampGenerator.MAX_FUEL_SEC normalized to 1080s (18m = 0.75 cycle)")
+	game_state.record_primate_kill(false, "common_chimpanzee")
+	assert_eq(game_state.credits, 240, "Stage1B: Act I standard primate kill awards +$40")
+	game_state.current_act = 2
+	game_state.record_primate_kill(false, "common_chimpanzee")
+	assert_eq(game_state.credits, 270, "Stage1B: Act II+ standard primate kill awards +$30")
+	game_state.record_primate_kill(true, "siamang")
+	game_state.store_sample(1, "siamang")
+	assert_eq(game_state.credits, 270 + 450, "Stage1B: Alpha #01-08 kill ($300) + Cryo deposit ($150) totals exact $450")
+	var pre_gorilla_c: int = game_state.credits
+	game_state.record_primate_kill(true, "eastern_mountain_gorilla")
+	game_state.store_sample(10, "eastern_mountain_gorilla")
+	assert_eq(game_state.credits, pre_gorilla_c + 600, "Stage1B: Apex Gorilla Alpha #09-10 kill ($400) + Cryo deposit ($200) totals exact $600")
+
+	game_state.reset_campaign()
+	blackboard.initialize_island()
+	var island := (ResourceLoader.load("res://scenes/world/pelagus_island.tscn") as PackedScene).instantiate() as PelagusIslandBuilder
+	scene_tree.root.add_child(island)
+	scene_tree.current_scene = island
+
+	# 2) Solid-vs-Soft Jolt Physics Contract + 10-Vial Physical Cryo-Cooler + Ecological Trails
+	var strata := island.get_node_or_null("HighlandRavineStrata")
+	assert_true(strata is StaticBody3D, "Stage1B: HighlandRavineStrata upgraded to solid Jolt StaticBody3D")
+	var strata_colliders := 0
+	if strata != null:
+		for ch: Node in strata.get_children():
+			if ch is CollisionShape3D:
+				strata_colliders += 1
+	assert_true(strata_colliders >= 30, "Stage1B: HighlandRavineStrata attaches solid Jolt BoxShape3D colliders (%d)" % strata_colliders)
+	assert_eq(island.camp.cryo_cooler._vial_meshes.size(), 10, "Stage1B: CryoCooler builds 10 physical glass sample vial tubes")
+	assert_true(island._trail_ecology_sites.size() >= 12, "Stage1B: Ecological trail storytelling props deployed along mud footpaths")
+
+	# 3) KIA Signal Order Contract: IslandBlackboard.on_new_mercenary_respawn() MUST run BEFORE EventBus.player_respawned emits!
+	blackboard.provoke_species("common_chimpanzee", island.camp.global_position)
+	var signal_order_verified := [false]
+	var check_cb := func(_spawn_pos: Vector3) -> void:
+		signal_order_verified[0] = blackboard.provoked_cells.is_empty() and not blackboard.is_species_provoked("common_chimpanzee")
+	EventBus.player_respawned.connect(check_cb)
+	game_state.handle_player_death(island.camp.global_position + Vector3(8.0, 0.0, -8.0), [], island.camp.global_position, false)
+	EventBus.player_respawned.disconnect(check_cb)
+	assert_true(signal_order_verified[0], "Stage1B: IslandBlackboard.on_new_mercenary_respawn() runs strictly BEFORE EventBus.player_respawned emits")
+
+	# 4) Heat Matrix Split: Camp-Defense (<=40m of camp while hostile <=55m) vs Porch-Sniping Outward
+	blackboard.base_heat = 10.0
+	blackboard.camp_defense_heat = 0.0
+	# Porch-sniping outward when ZERO hostiles threaten camp -> feeds global base_heat!
+	blackboard.register_world_hazard(island.camp.global_position + Vector3(3.0, 0.0, 3.0), "gunshot", 1.0)
+	assert_true(blackboard.base_heat > 15.0, "Stage1B: Unprovoked porch-sniping outward feeds global island_hunting_heat (base_heat)")
+	var heat_snapshot: float = blackboard.base_heat
+	# Now place a hostile raiding chimp within <=55m of camp -> defensive shot <=40m feeds camp_defense_heat ONLY!
+	var raider_pos := island.camp.global_position + Vector3(18.0, 0.0, -18.0)
+	raider_pos.y = PelagusIslandBuilder.sample_height(raider_pos.x, raider_pos.z)
+	var raider := island._spawn_primate("common_chimpanzee", false, raider_pos, false)
+	raider.state = PrimateAgent.AIState.SILENT_RAID_CAMP
+	blackboard.register_world_hazard(island.camp.global_position + Vector3(4.0, 0.0, 2.0), "gunshot", 1.0)
+	assert_approx(blackboard.base_heat, heat_snapshot, 0.01, "Stage1B: Defensive shot <=40m from camp against raider <=55m adds ZERO global base_heat")
+	assert_true(blackboard.camp_defense_heat >= 6.0, "Stage1B: Defensive camp-ring shot routes into fast-decaying camp_defense_heat")
+
+	# 5) Dynamic Corporate Surge (+0% Camp Drop vs +5% Act I -> +12% Act II High-Heat -> +20% Night/Siege Near-Player Drop)
+	game_state.current_act = 1
+	game_state.cycle_time_sec = 200.0
+	game_state.sample_9_siege_active = false
+	blackboard.base_heat = 10.0
+	assert_approx(island.camp.get_near_player_surge_multiplier(), 1.05, 0.001, "Stage1B: Act I daytime low-heat Near-Player surge == +5% (1.05x)")
+	game_state.current_act = 2
+	blackboard.base_heat = 48.0
+	assert_approx(island.camp.get_near_player_surge_multiplier(), 1.12, 0.001, "Stage1B: Act II high-heat (>=40) Near-Player surge == +12% (1.12x)")
+	game_state.cycle_time_sec = 1150.0 # Night phase
+	assert_approx(island.camp.get_near_player_surge_multiplier(), 1.20, 0.001, "Stage1B: Night / Siege Near-Player surge == +20% (1.20x)")
+	game_state.cycle_time_sec = 200.0
+
+	# 6) Strict Two-Layer Mystery Spoiler Gate & Act III Titan-Fall Broken Hope
+	var log03: SectorInteractable = null
+	var log06: SectorInteractable = null
+	var dead_alpha: SectorInteractable = null
+	for si: Node in scene_tree.get_nodes_in_group("sector_interactables"):
+		if si is SectorInteractable:
+			var s_obj := si as SectorInteractable
+			if s_obj.log_id == "log_03_marsh_tower":
+				log03 = s_obj
+			elif s_obj.log_id == "log_06_sanctuary_cave":
+				log06 = s_obj
+			elif s_obj.interactable_type == "dead_alpha_inspection":
+				dead_alpha = s_obj
+	assert_true(log03 != null and not log03.log_body.to_lower().contains("zero viral load") and not log03.log_body.to_lower().contains("no strain-09"), "Stage1B: Sector 2 log_03_marsh_tower contains ZERO premature 'no virus' spoiler")
+	assert_true(log06 != null and not log06.visible and not log06.interact(island.player), "Stage1B: Dr. Sato's log_06_sanctuary_cave strictly gated before Act III")
+	assert_true(dead_alpha != null and not dead_alpha.visible and not dead_alpha.interact(island.player), "Stage1B: Sanctuary dead_alpha_inspection strictly gated before Act III")
+
+	# Unlock Act III -> reveals Dr. Sato's 0.00% PCR dossier & puts Sanctuary Cave survivors into Broken-Hope state!
+	game_state.tier4_arsenal_unlocked = true
+	island._on_tier4_arsenal_dropped()
+	assert_true(log06.visible and log06.log_body.contains("0.00% VIRAL LOAD"), "Stage1B: Act III reveals Dr. Sato's signed 0.00% VIRAL LOAD PCR dossier")
+	assert_true(log06.interact(island.player) and game_state.extractor_truth_discovered, "Stage1B: Reading Dr. Sato's Act III Sanctuary dossier unlocks Apex Witness truth")
+	var sanc_apes := scene_tree.get_nodes_in_group("passive_sanctuary_apes")
+	assert_true(not sanc_apes.is_empty() and (sanc_apes[0] as PrimateAgent).broken_hope_sanctuary, "Stage1B: Titan's fall puts Sanctuary Cave survivors into broken_hope_sanctuary state")
+
 	scene_tree.root.remove_child(island)
 	island.free()

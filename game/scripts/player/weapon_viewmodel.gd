@@ -21,6 +21,11 @@ var _slash_timer: float = 0.0
 var _bolt_cycle_timer: float = 0.0
 var _flash_timer: float = 0.0
 var _bob_phase: float = 0.0
+var _mud_stain_level: float = 0.0 ## Immersion #2: Muddy glove/stock coat on slide or marsh wade!
+var _active_vm_shaders: Array[ShaderMaterial] = []
+
+static var _vm_shader_cached: Shader = null
+static var _tex_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -62,6 +67,7 @@ func set_equipped_item(item_id: String) -> void:
 	if item_id == current_item_id:
 		return
 	current_item_id = item_id
+	_active_vm_shaders.clear()
 	for c: Node in visual_anchor.get_children():
 		c.queue_free()
 
@@ -69,6 +75,9 @@ func set_equipped_item(item_id: String) -> void:
 		visible = false
 		return
 	visible = true
+
+	if not DisplayServer.get_name().to_lower().contains("headless") and _try_equip_glb_viewmodel(item_id):
+		return
 
 	var metal_dark := Color(0.16, 0.17, 0.19)
 	var wood_brown := Color(0.36, 0.23, 0.13)
@@ -129,6 +138,138 @@ func set_equipped_item(item_id: String) -> void:
 				_add_part(Vector3(0.024, 0.016, 0.012), metal_dark, Vector3(0.0, 0.044, 0.08))
 				_add_part(Vector3(0.006, 0.018, 0.010), Color(0.3, 0.95, 0.45), Vector3(0.0, 0.046, -0.63), true)
 			muzzle_point.position = Vector3(0.0, 0.025, -0.66)
+
+
+static func _load_cached_tex(path: String) -> Texture2D:
+	if _tex_cache.has(path):
+		return _tex_cache[path] as Texture2D
+	if not ResourceLoader.exists(path):
+		return null
+	var t := load(path) as Texture2D
+	_tex_cache[path] = t
+	return t
+
+
+func _make_vm_pbr_mat(base_col: Color, metallic_v: float, rough_v: float, uv_sc: float, pbr_folder: String) -> ShaderMaterial:
+	if _vm_shader_cached == null and ResourceLoader.exists("res://shaders/lookdev_viewmodel_metal.gdshader"):
+		_vm_shader_cached = load("res://shaders/lookdev_viewmodel_metal.gdshader") as Shader
+	if _vm_shader_cached == null:
+		return null
+	var sm := ShaderMaterial.new()
+	sm.shader = _vm_shader_cached
+	sm.set_shader_parameter("detail_albedo_tex", _load_cached_tex("res://assets/textures/pbr/%s/albedo.jpg" % pbr_folder))
+	sm.set_shader_parameter("detail_normal_tex", _load_cached_tex("res://assets/textures/pbr/%s/normal.png" % pbr_folder))
+	sm.set_shader_parameter("detail_orm_tex", _load_cached_tex("res://assets/textures/pbr/%s/orm.jpg" % pbr_folder))
+	sm.set_shader_parameter("base_albedo", base_col)
+	sm.set_shader_parameter("base_metallic", metallic_v)
+	sm.set_shader_parameter("base_roughness", rough_v)
+	sm.set_shader_parameter("uv_scale", uv_sc)
+	sm.set_shader_parameter("mud_stain", _mud_stain_level)
+	_active_vm_shaders.append(sm)
+	return sm
+
+
+func _apply_vm_materials_recursive(node: Node, rules: Dictionary) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var lname := mi.name.to_lower()
+		var assigned: Material = null
+		for k: String in rules.keys():
+			if k != "*" and lname.contains(k):
+				assigned = rules[k] as Material
+				break
+		if assigned == null and rules.has("*"):
+			assigned = rules["*"] as Material
+		if assigned != null:
+			mi.material_override = assigned
+	for ch: Node in node.get_children():
+		_apply_vm_materials_recursive(ch, rules)
+
+
+func _try_equip_glb_viewmodel(item_id: String) -> bool:
+	if item_id == "cryo_case":
+		return false
+	var glb_path := ""
+	var metal_col := Color(0.17, 0.19, 0.21)
+	var stock_col := Color(0.26, 0.17, 0.11)
+	var stock_metal := 0.08
+	var stock_rough := 0.54
+	var lens_col := Color(0.06, 0.24, 0.30)
+
+	match item_id:
+		"machete":
+			glb_path = "res://assets/models/island/viewmodel_machete.glb"
+			metal_col = Color(0.56, 0.60, 0.63)
+			muzzle_point.position = Vector3(0.0, 0.02, -0.46)
+		"suppressed_pistol", "tranq_pistol", "flare_gun":
+			glb_path = "res://assets/models/island/viewmodel_sidearm.glb"
+			if item_id == "flare_gun":
+				metal_col = Color(0.78, 0.24, 0.14)
+			elif item_id == "tranq_pistol":
+				metal_col = Color(0.20, 0.48, 0.66)
+			muzzle_point.position = Vector3(0.0, 0.03, -0.34)
+		"pump_shotgun", "auto_shotgun":
+			glb_path = "res://assets/models/island/viewmodel_shotgun.glb"
+			if item_id == "auto_shotgun":
+				stock_col = Color(0.14, 0.15, 0.17)
+				stock_metal = 0.24
+				stock_rough = 0.42
+			muzzle_point.position = Vector3(0.0, 0.03, -0.64)
+		"wp_launcher":
+			glb_path = "res://assets/models/island/viewmodel_wp_launcher.glb"
+			metal_col = Color(0.32, 0.34, 0.30)
+			muzzle_point.position = Vector3(0.0, 0.02, -0.54)
+		_:
+			glb_path = "res://assets/models/lookdev/hero_tactical_rifle.glb"
+			if item_id == "carbine_smg":
+				stock_col = Color(0.16, 0.17, 0.19)
+				stock_rough = 0.44
+			elif item_id == "marksman_rifle":
+				metal_col = Color(0.20, 0.24, 0.19)
+				stock_col = Color(0.19, 0.22, 0.17)
+			elif item_id == "thermal_rifle":
+				metal_col = Color(0.15, 0.17, 0.22)
+				stock_col = Color(0.13, 0.15, 0.18)
+				lens_col = Color(0.92, 0.36, 0.12)
+			muzzle_point.position = Vector3(0.0, 0.025, -0.66)
+
+	if not ResourceLoader.exists(glb_path):
+		return false
+	var packed := load(glb_path) as PackedScene
+	if packed == null:
+		return false
+
+	var inst := packed.instantiate() as Node3D
+	visual_anchor.add_child(inst)
+
+	var m_mat := _make_vm_pbr_mat(metal_col, 0.88, 0.26, 4.0, "gunmetal")
+	var s_mat := _make_vm_pbr_mat(stock_col, stock_metal, stock_rough, 2.6, "bark" if stock_metal < 0.15 else "gunmetal")
+	var g_mat := _make_vm_pbr_mat(Color(0.11, 0.13, 0.12), 0.20, 0.44, 8.0, "canvas")
+	var lens_mat := StandardMaterial3D.new()
+	lens_mat.albedo_color = lens_col
+	lens_mat.metallic = 0.92
+	lens_mat.roughness = 0.08
+	if item_id == "thermal_rifle":
+		lens_mat.emission_enabled = true
+		lens_mat.emission = lens_col
+		lens_mat.emission_energy_multiplier = 1.6
+
+	if m_mat != null and s_mat != null and g_mat != null:
+		_apply_vm_materials_recursive(inst, {"stock": s_mat, "glove": g_mat, "lens": lens_mat, "*": m_mat})
+
+	if item_id == "suppressed_pistol":
+		var sup := MeshInstance3D.new()
+		var scyl := CylinderMesh.new()
+		scyl.top_radius = 0.014
+		scyl.bottom_radius = 0.014
+		scyl.height = 0.15
+		sup.mesh = scyl
+		if m_mat != null:
+			sup.material_override = m_mat
+		sup.rotation_degrees.x = 90.0
+		sup.position = Vector3(0.0, 0.026, -0.24)
+		visual_anchor.add_child(sup)
+	return true
 
 
 func _add_barrel(radius: float, length: float, col: Color, offset: Vector3, emissive: bool = false) -> void:
@@ -224,6 +365,48 @@ func step_viewmodel(delta: float, is_ads: bool, is_reloading: bool, is_binocular
 	elif is_sprinting and not is_ads and current_item_id != "cryo_case":
 		target_rot = Vector3(deg_to_rad(10.0), deg_to_rad(28.0), deg_to_rad(-12.0))
 	rotation = rotation.lerp(target_rot, clampf(delta * 22.0, 0.0, 1.0))
+	_sync_viewmodel_world_coupling(delta)
+
+
+func _sync_viewmodel_world_coupling(delta: float) -> void:
+	if _active_vm_shaders.is_empty() or not is_inside_tree():
+		return
+	var scene := get_tree().current_scene
+	var wetness := 0.16
+	var rain_now := 0.0
+	var sheltered := false
+	if scene is PelagusIslandBuilder:
+		var pib := scene as PelagusIslandBuilder
+		if pib.weather_controller != null:
+			rain_now = pib.weather_controller.rain_intensity
+			sheltered = pib.weather_controller.is_player_sheltered
+			wetness = clampf(0.14 + pib.weather_controller.exposed_wetness * 0.86, 0.08, 1.0)
+	var day_f := GameState.get_daylight_factor() if has_node("/root/GameState") else 0.8
+	var dapple := (0.42 * day_f * (1.0 - rain_now * 0.72)) if not sheltered else 0.06
+
+	# Immersion #2: Muddy glove & stock stain after mud-sliding or marsh-wading; washes clean in downpour or swimming!
+	var p_parent := get_parent()
+	var pc: PlayerController = null
+	while p_parent != null:
+		if p_parent is PlayerController:
+			pc = p_parent as PlayerController
+			break
+		p_parent = p_parent.get_parent()
+	if pc != null:
+		if pc.is_swimming:
+			_mud_stain_level = move_toward(_mud_stain_level, 0.0, delta * 0.85)
+			wetness = 1.0
+		elif pc.is_sliding or pc.in_marsh_water:
+			_mud_stain_level = move_toward(_mud_stain_level, 0.92, delta * 1.45)
+		else:
+			var wash_rate := 0.18 if (rain_now > 0.45 and not sheltered) else 0.025
+			_mud_stain_level = move_toward(_mud_stain_level, 0.0, delta * wash_rate)
+
+	for sm: ShaderMaterial in _active_vm_shaders:
+		if sm != null:
+			sm.set_shader_parameter("weather_wetness", wetness)
+			sm.set_shader_parameter("dapple_strength", dapple)
+			sm.set_shader_parameter("mud_stain", _mud_stain_level)
 
 
 func trigger_fire_fx(recoil_kick: float, is_melee: bool = false, is_suppressed: bool = false, cycles_bolt: bool = false) -> void:
@@ -270,6 +453,35 @@ func spawn_impact_burst(world_parent: Node, hit_pos: Vector3, is_flesh: bool) ->
 	var tw := burst.create_tween()
 	tw.tween_interval(0.45)
 	tw.tween_callback(burst.queue_free)
+
+
+## Spawns shredded green tropical leaf confetti when bullets slice through jungle brush!
+func spawn_leaf_shred_burst(world_parent: Node, brush_pos: Vector3) -> void:
+	if world_parent == null or DisplayServer.get_name().to_lower().contains("headless"):
+		return
+	var shred := CPUParticles3D.new()
+	shred.one_shot = true
+	shred.explosiveness = 0.90
+	shred.amount = 12
+	shred.lifetime = 0.85
+	shred.direction = Vector3(0.0, 0.8, 0.0)
+	shred.spread = 125.0
+	shred.initial_velocity_min = 1.4
+	shred.initial_velocity_max = 3.8
+	shred.gravity = Vector3(0.25, -3.2, 0.12)
+	var lq := QuadMesh.new()
+	lq.size = Vector2(0.09, 0.055)
+	var lm := StandardMaterial3D.new()
+	lm.albedo_color = Color(0.46, 0.66, 0.27)
+	lm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	lq.material = lm
+	shred.mesh = lq
+	world_parent.add_child(shred)
+	shred.global_position = brush_pos
+	shred.emitting = true
+	var tw := shred.create_tween()
+	tw.tween_interval(1.1)
+	tw.tween_callback(shred.queue_free)
 
 
 ## Spawns a crisp, short-lived 3D bullet tracer streak from barrel muzzle to impact point!

@@ -51,6 +51,8 @@ func interact(player: Node) -> bool:
 			return true
 
 		"dead_alpha_inspection":
+			if not GameState.tier4_arsenal_unlocked:
+				return false
 			triggered = true
 			GameState.discover_extractor_truth()
 			EventBus.radio_voice_line.emit("PROTAGONIST", "Wait... this Sample Extractor isn't pulling blood. It's a targeted neurotoxin injector. There was never any virus.", 7.0)
@@ -129,12 +131,16 @@ func interact(player: Node) -> bool:
 			return true
 
 		"field_log":
+			if log_id == "log_06_sanctuary_cave" and not GameState.tier4_arsenal_unlocked:
+				return false
 			triggered = true
 			if not log_id.is_empty() and not GameState.read_field_logs.has(log_id):
 				GameState.read_field_logs.append(log_id)
 				GameState.add_credits(40)
 				EventBus.bounty_awarded.emit(40, "INTEL LOG RECOVERED")
 				GameState.register_map_circle(global_position, log_id, "log")
+			if log_id == "log_06_sanctuary_cave":
+				GameState.discover_extractor_truth()
 			EventBus.field_log_opened.emit(log_title, log_body)
 			return true
 
@@ -143,7 +149,7 @@ func interact(player: Node) -> bool:
 			var newly_compiled := GameState.compile_all_ready_containment_profiles()
 			if not newly_compiled.is_empty():
 				var nice := ", ".join(newly_compiled).replace("_", " ").capitalize()
-				EventBus.radio_voice_line.emit("VOICE", "Containment Profile(s) compiled at Base Terminal (+$60 each): %s — Open [J] Dossier!" % nice, 5.5)
+				EventBus.radio_voice_line.emit("VOICE", "Containment Profile(s) compiled at Base Terminal (+$%d each): %s — Open [J] Dossier!" % [GameState.RESEARCH_COMPILATION_BOUNTY, nice], 5.5)
 			EventBus.digital_tracking_map_requested.emit()
 			return true
 

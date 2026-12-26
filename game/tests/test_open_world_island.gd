@@ -150,13 +150,13 @@ func _test_seamless_island_biomes_camp_relocation_and_weapons(scene_tree: SceneT
 	wild_chimp._enforce_terrain_floor()
 	assert_true(wild_chimp.global_position.y >= surf_y - 0.01, "Underground ape snapped cleanly back onto terrain surface")
 
-	# Killing 1 standard ape provokes species, sets first_blood_drawn, awards +$75 & displays bounty popup!
+	# Killing 1 standard ape provokes species, sets first_blood_drawn, awards +$40 (Act I) & displays bounty popup!
 	var killed_sp: String = wild_chimp.species_id
 	var c_before_kill: int = game_state.credits
 	wild_chimp.receive_damage(500.0, 1.0, "bolt_rifle", island.player.global_position, true)
 	assert_true(game_state.first_blood_drawn and blackboard.is_species_provoked(killed_sp), "Killing an ape draws first blood & provokes its species")
-	assert_eq(game_state.credits, c_before_kill + 75, "Killing 1 standard ape awards +$75 contract bounty")
-	assert_true(island.hud._bounty_label.text.contains("+$75"), "HUD flashes +$75 bounty popup under crosshair")
+	assert_eq(game_state.credits, c_before_kill + 40, "Killing 1 standard ape in Act I awards +$40 contract bounty")
+	assert_true(island.hud._bounty_label.text.contains("+$40"), "HUD flashes +$40 bounty popup under crosshair")
 
 	# Reading a Field Log awards +$40 Intel Bonus & opens Field Log reader
 	var log_prop: SectorInteractable = null

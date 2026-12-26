@@ -155,7 +155,7 @@ func _test_save_and_load_roundtrip(game_state: Node, blackboard: Node) -> void:
 
 	game_state.reset_campaign()
 	blackboard.initialize_island()
-	assert_eq(game_state.credits, 250, "Wiped GameState confirms clean reset before reload")
+	assert_eq(game_state.credits, 200, "Wiped GameState confirms clean $200 reset before reload")
 
 	assert_true(SaveManager.load_campaign(game_state, blackboard, tmp_save), "SaveManager loads JSON save file cleanly")
 	assert_eq(game_state.credits, 1337, "Credits restored accurately from save")

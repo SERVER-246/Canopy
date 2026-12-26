@@ -17,7 +17,7 @@ extends Node3D
 ##    AND periodic `65s` Acoustic Calls + Binocular Triangulation in True Open-World order.
 ## 5) Alpha Fury (`Q1.1`): Farming regular apes while a biome's Alpha is active stacks `+8% HP / +6% Ferocity`
 ##    on the Alpha until it actively hunts the player!
-## 6) Dead Alpha Mourning-Drag (`>180s`) & 1-Cycle (`840s`) `+1/+2` Replacement Alpha (`Q1.5`).
+## 6) Dead Alpha Mourning-Drag (`>180s`) & 1-Cycle (`1,440s` / `24m`) `+1/+2` Replacement Alpha (`Q1.5`).
 
 const SPAWN_MIN_RADIUS_M: float = 45.0
 const SPAWN_MAX_RADIUS_M: float = 110.0

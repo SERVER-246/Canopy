@@ -22,6 +22,26 @@ var _cold_idx: int = 0
 var _paranoia_idx: int = 0
 var _sterilize_idx: int = 0
 var _played_brush_line: bool = false
+var _played_adapt_cues: Dictionary = {}
+
+const ADAPTATION_MICRO_TAUNTS: Dictionary = {
+	"MUD_THERMAL_MASK": {
+		"id": "voice_adapt_mud_01",
+		"text": "Watch your thermal sweep, 409—that Tapanuli coated itself in cold river mud. Instinctive fever cooling... nothing more. Put a round through the silhouette.",
+	},
+	"DISARM_AND_RELOCATE_TRAP": {
+		"id": "voice_adapt_trap_01",
+		"text": "Heads up, Contractor—one of the orangutans just pried up your perimeter trap without tripping the spring. Watch your own boots on the trail.",
+	},
+	"SHIELD_WITH_SCRAP": {
+		"id": "voice_adapt_shield_01",
+		"text": "It's holding corrugated ruin scrap over its chest to stop light rounds. Flank behind its shoulder or switch to heavy buckshot.",
+	},
+	"MIMIC_AUDIO_LURE": {
+		"id": "voice_adapt_mimic_01",
+		"text": "Ignore that distress whistle in the brush, 409—there are no other survivors in your sector. The troop is baiting your sightline.",
+	},
+}
 
 const COLD_WEAPON_LINES: Array[Dictionary] = [
 	{
@@ -64,6 +84,17 @@ const CORPSE_STERILIZE_LINES: Array[Dictionary] = [
 func _ready() -> void:
 	name = "VoiceHandlerDirector"
 	EventBus.bounty_awarded.connect(_on_bounty_awarded)
+	EventBus.policy_updated.connect(_on_policy_updated_micro_taunt)
+
+
+func _on_policy_updated_micro_taunt(_species_id: String, _state: String, tactic: String, new_weight: float) -> void:
+	## Zero UI Adaptation Pop-Ups (`GEMINI.md` Section 4): Telegraph AI learning strictly via world cues + sparse rate-limited Voice micro-taunts!
+	if GameState.eradication_hud_revealed or _cooldown_sec > 0.0 or new_weight < 0.24:
+		return
+	if ADAPTATION_MICRO_TAUNTS.has(tactic) and not _played_adapt_cues.has(tactic):
+		_played_adapt_cues[tactic] = true
+		var entry: Dictionary = ADAPTATION_MICRO_TAUNTS[tactic]
+		trigger_voice_line(str(entry["id"]), str(entry["text"]), 6.2)
 
 
 func _physics_process(delta: float) -> void:
@@ -108,7 +139,26 @@ func _physics_process(delta: float) -> void:
 		trigger_voice_line(str(p_entry["id"]), str(p_entry["text"]), 6.5)
 		return
 
-	# Priority 3: Heavy Machete Brush-Clearing Reaction (`Q5.2`)
+	# Priority 3: Witnessed Physical Primate Adaptation Micro-Taunts (mud coat, carried trap, scrap buckler — zero UI pop-ups!)
+	for n_a: Node in get_tree().get_nodes_in_group("primates"):
+		if n_a is PrimateAgent:
+			var ape_a := n_a as PrimateAgent
+			if ape_a.state == PrimateAgent.AIState.DEAD or ape_a.global_position.distance_to(player_ref.global_position) > 38.0:
+				continue
+			var cue_key := ""
+			if ape_a.is_mud_masked and not _played_adapt_cues.has("MUD_THERMAL_MASK"):
+				cue_key = "MUD_THERMAL_MASK"
+			elif not ape_a.carried_disarmed_trap_id.is_empty() and not _played_adapt_cues.has("DISARM_AND_RELOCATE_TRAP"):
+				cue_key = "DISARM_AND_RELOCATE_TRAP"
+			elif ape_a.is_shielded_with_scrap and not _played_adapt_cues.has("SHIELD_WITH_SCRAP"):
+				cue_key = "SHIELD_WITH_SCRAP"
+			if not cue_key.is_empty():
+				_played_adapt_cues[cue_key] = true
+				var a_entry: Dictionary = ADAPTATION_MICRO_TAUNTS[cue_key]
+				trigger_voice_line(str(a_entry["id"]), str(a_entry["text"]), 6.2)
+				return
+
+	# Priority 4: Heavy Machete Brush-Clearing Reaction (`Q5.2`)
 	if not _played_brush_line and get_tree().current_scene is PelagusIslandBuilder:
 		var fs := (get_tree().current_scene as PelagusIslandBuilder).foliage_streamer
 		if fs != null and fs.get_disturbance_at(player_ref.global_position, 24.0) >= 0.75:

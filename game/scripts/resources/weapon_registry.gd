@@ -276,7 +276,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 2
 			w.slot_type = "backpack"
 			w.category = "throwable"
-			w.shop_cost = 75
+			w.shop_cost = 90
 			w.damage = 0.0
 			w.loudness = 0.95
 			w.is_non_lethal_disruptor = true
@@ -290,7 +290,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 1
 			w.slot_type = "backpack"
 			w.category = "throwable"
-			w.shop_cost = 40
+			w.shop_cost = 48
 			w.damage = 10.0
 			w.loudness = 0.25
 			w.is_non_lethal_disruptor = true
@@ -304,7 +304,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 1
 			w.slot_type = "backpack"
 			w.category = "trap"
-			w.shop_cost = 110
+			w.shop_cost = 130
 			w.damage = 75.0
 			w.armor_pierce = 0.65
 			w.loudness = 0.4
@@ -317,7 +317,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 2
 			w.slot_type = "backpack"
 			w.category = "trap"
-			w.shop_cost = 180
+			w.shop_cost = 210
 			w.damage = 210.0
 			w.armor_pierce = 0.85
 			w.loudness = 1.0
@@ -330,7 +330,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 2
 			w.slot_type = "backpack"
 			w.category = "throwable"
-			w.shop_cost = 95
+			w.shop_cost = 110
 			w.damage = 0.0
 			w.loudness = 0.85
 			w.is_non_lethal_disruptor = true
@@ -344,7 +344,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 1
 			w.slot_type = "backpack"
 			w.category = "consumable"
-			w.shop_cost = 45
+			w.shop_cost = 55
 			w.backfire_mode = "bandage_wounded_troop"
 			w.greybox_color = Color(0.92, 0.92, 0.94, 1.0)
 			w.greybox_size = Vector3(0.14, 0.08, 0.14)
@@ -354,7 +354,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 1
 			w.slot_type = "backpack"
 			w.category = "consumable"
-			w.shop_cost = 65
+			w.shop_cost = 75
 			w.backfire_mode = "chew_destroy"
 			w.greybox_color = Color(0.8, 0.78, 0.55, 1.0)
 			w.greybox_size = Vector3(0.12, 0.06, 0.34)
@@ -364,7 +364,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 2
 			w.slot_type = "backpack"
 			w.category = "consumable"
-			w.shop_cost = 120
+			w.shop_cost = 140
 			w.backfire_mode = "overdose_berserk_frenzy"
 			w.greybox_color = Color(0.18, 0.88, 0.32, 1.0)
 			w.greybox_size = Vector3(0.06, 0.18, 0.06)
@@ -374,7 +374,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 1
 			w.slot_type = "backpack"
 			w.category = "consumable"
-			w.shop_cost = 60
+			w.shop_cost = 70
 			w.backfire_mode = "scatter_into_mud"
 			w.greybox_color = Color(0.45, 0.82, 0.96, 1.0)
 			w.greybox_size = Vector3(0.22, 0.06, 0.16)
@@ -384,7 +384,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 1
 			w.slot_type = "backpack"
 			w.category = "consumable"
-			w.shop_cost = 70
+			w.shop_cost = 85
 			w.backfire_mode = "aerial_drop_onto_generator"
 			w.greybox_color = Color(0.84, 0.14, 0.14, 1.0)
 			w.greybox_size = Vector3(0.22, 0.36, 0.3)
@@ -394,7 +394,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 2
 			w.slot_type = "backpack"
 			w.category = "consumable"
-			w.shop_cost = 110
+			w.shop_cost = 130
 			w.damage = 220.0
 			w.loudness = 1.0
 			w.backfire_mode = "aerial_drop_onto_generator"
@@ -406,7 +406,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 1
 			w.slot_type = "backpack"
 			w.category = "consumable"
-			w.shop_cost = 85
+			w.shop_cost = 100
 			w.backfire_mode = "scatter_into_mud"
 			w.greybox_color = Color(0.42, 0.45, 0.5, 1.0)
 			w.greybox_size = Vector3(0.28, 0.14, 0.2)
@@ -416,7 +416,7 @@ static func _make(item_id: String) -> WeaponProfile:
 			w.tier = 1
 			w.slot_type = "backpack"
 			w.category = "consumable"
-			w.shop_cost = 80
+			w.shop_cost = 95
 			w.backfire_mode = "detonate_ammo_rock"
 			w.greybox_color = Color(0.26, 0.36, 0.22, 1.0)
 			w.greybox_size = Vector3(0.36, 0.2, 0.24)

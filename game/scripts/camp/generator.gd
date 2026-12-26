@@ -5,12 +5,12 @@ extends StaticBody3D
 ## Powers Cryo-Cooler & Camp Floodlights, but raises acoustic Base Heat while running.
 ## Can be flipped/smashed by raiding Gorillas and repaired with a Repair Kit.
 
-const MAX_FUEL_SEC: float = 1800.0
+const MAX_FUEL_SEC: float = 1080.0 ## Locked 18m (0.75 of 24m / 1,440s unified island clock!)
 const HEAT_PER_SEC_WHEN_RUNNING: float = 0.035 # ~2.1 heat/min
 const MAX_HP: float = 120.0
 
 var is_running: bool = true
-var fuel_sec: float = 1200.0
+var fuel_sec: float = 1080.0
 var hp: float = MAX_HP
 var is_broken: bool = false
 var _hum_timer: float = 0.0
@@ -19,12 +19,44 @@ var _base_local_y: float = 0.0
 var _base_y_recorded: bool = false
 var _last_emitted_fuel_pct: int = -1
 var _low_fuel_warned: bool = false
+var _exhaust_particles: CPUParticles3D = null
 
 
 func _ready() -> void:
 	add_to_group("camp_structures")
 	add_to_group("camp_generator")
+	if not DisplayServer.get_name().to_lower().contains("headless"):
+		_build_exhaust_plume()
 	_emit_state()
+
+
+func _build_exhaust_plume() -> void:
+	_exhaust_particles = CPUParticles3D.new()
+	_exhaust_particles.name = "DieselExhaustPlume"
+	_exhaust_particles.amount = 14
+	_exhaust_particles.lifetime = 1.4
+	_exhaust_particles.position = Vector3(-0.34, 0.98, -0.20)
+	_exhaust_particles.direction = Vector3(-0.15, 1.0, 0.08).normalized()
+	_exhaust_particles.spread = 18.0
+	_exhaust_particles.gravity = Vector3(0.18, 0.55, 0.0)
+	_exhaust_particles.initial_velocity_min = 0.35
+	_exhaust_particles.initial_velocity_max = 0.75
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.16, 0.16)
+	if ResourceLoader.exists("res://shaders/lookdev_soft_wisp.gdshader"):
+		var sm := ShaderMaterial.new()
+		sm.shader = load("res://shaders/lookdev_soft_wisp.gdshader") as Shader
+		sm.set_shader_parameter("wisp_color", Color(0.24, 0.26, 0.28, 0.22))
+		qm.material = sm
+	else:
+		var std := StandardMaterial3D.new()
+		std.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		std.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		std.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		std.albedo_color = Color(0.24, 0.26, 0.28, 0.22)
+		qm.material = std
+	_exhaust_particles.mesh = qm
+	add_child(_exhaust_particles)
 
 
 func _physics_process(delta: float) -> void:
@@ -36,6 +68,8 @@ func _physics_process(delta: float) -> void:
 	if is_running and not is_broken and fuel_sec > 0.0:
 		_vib_phase += delta * 46.0
 		position.y = _base_local_y + sin(_vib_phase) * 0.008
+		if _exhaust_particles != null:
+			_exhaust_particles.emitting = true
 		_hum_timer -= delta
 		if _hum_timer <= 0.0:
 			_hum_timer = 0.38
@@ -44,6 +78,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		position.y = _base_local_y
 		_hum_timer = 0.0
+		if _exhaust_particles != null:
+			_exhaust_particles.emitting = false
 
 
 func step_generator(delta: float) -> void:

@@ -25,6 +25,12 @@ var _base_lean_rad: float = 0.42
 var _base_hip_y: float = 0.55
 var _profile_ref: SpeciesProfile = null
 var _is_gorilla_flag: bool = false
+var _fur_shader_mat: ShaderMaterial = null
+var _skin_shader_mat: ShaderMaterial = null
+var _eye_shader_mat: ShaderMaterial = null
+var broken_hope_mode: bool = false ## Act III Titan-Fall passive cowering/trembling posture!
+
+static var _coat_shader_cached: Shader = null
 
 
 func build_for_species(
@@ -50,8 +56,8 @@ func build_for_species(
 	elif species_id == "bonobo":
 		skin_col = Color(0.14, 0.11, 0.12)
 
-	var fur_mat := _make_mat(fur_col, 0.88)
-	var skin_mat := _make_mat(skin_col, 0.72)
+	var fur_mat: Material = _make_coat_material(fur_col, 0.88, false)
+	var skin_mat: Material = _make_coat_material(skin_col, 0.72, false)
 
 	var is_gorilla: bool = (group == "Gorilla")
 	var is_orang: bool = (group == "Orangutan")
@@ -104,8 +110,8 @@ func build_for_species(
 	_add_sphere(head_pivot, Vector3(head_r * 0.72, head_r * 0.62, head_r * 0.78), skin_mat, Vector3(0.0, -head_r * 0.22, -head_r * 0.72))
 	_add_sphere(head_pivot, Vector3(head_r * 0.88, head_r * 0.26, head_r * 0.45), skin_mat, Vector3(0.0, head_r * 0.34, -head_r * 0.68))
 
-	# Subtle amber primate eyes
-	var eye_mat := _make_mat(Color(0.88, 0.58, 0.18), 0.3, true)
+	# Light-gated tapetum primate eyes (ONLY glint inside active flashlight/flare/floodlight cone!)
+	var eye_mat: Material = _make_coat_material(Color(0.88, 0.58, 0.18), 0.22, true)
 	_add_sphere(head_pivot, Vector3.ONE * (head_r * 0.13), eye_mat, Vector3(-head_r * 0.34, head_r * 0.16, -head_r * 0.86))
 	_add_sphere(head_pivot, Vector3.ONE * (head_r * 0.13), eye_mat, Vector3(head_r * 0.34, head_r * 0.16, -head_r * 0.86))
 
@@ -250,13 +256,33 @@ func apply_golden_buff_coat() -> void:
 
 
 func apply_golden_buff_gibbon_coat() -> void:
-	var buff_mat := _make_mat(Color(0.86, 0.72, 0.40), 0.85)
+	var buff_col := Color(0.86, 0.72, 0.40)
+	if _fur_shader_mat != null:
+		_fur_shader_mat.set_shader_parameter("base_coat_color", buff_col)
+		return
+	var buff_mat := _make_mat(buff_col, 0.85)
 	for piv: Node3D in [body_pivot, head_pivot, left_arm_pivot, right_arm_pivot, left_leg_pivot, right_leg_pivot]:
 		if piv == null:
 			continue
 		for c: Node in piv.get_children():
 			if c is MeshInstance3D and c != held_scrap_shield and c != held_stolen_weapon and c != held_disarmed_trap:
 				(c as MeshInstance3D).material_override = buff_mat
+
+
+func update_coat_environment(wetness: float, thermal_on: bool, mud_masked: bool, cone_illum: float, rim_col: Color, rim_str: float) -> void:
+	var t_val := 1.0 if thermal_on else 0.0
+	var t_mask := 0.04 if mud_masked else 1.0
+	for sm: ShaderMaterial in [_fur_shader_mat, _skin_shader_mat]:
+		if sm != null:
+			sm.set_shader_parameter("weather_wetness", wetness)
+			sm.set_shader_parameter("thermal_mode", t_val)
+			sm.set_shader_parameter("thermal_mask", t_mask)
+			sm.set_shader_parameter("rim_tint_color", rim_col)
+			sm.set_shader_parameter("rim_strength", rim_str)
+	if _eye_shader_mat != null:
+		_eye_shader_mat.set_shader_parameter("thermal_mode", t_val)
+		_eye_shader_mat.set_shader_parameter("thermal_mask", t_mask)
+		_eye_shader_mat.set_shader_parameter("active_cone_illumination", clampf(cone_illum, 0.0, 1.0))
 
 
 func _build_limb(limb_name: String, pos: Vector3, radius: float, total_len: float, fur_mat: Material, skin_mat: Material, rest_x: float) -> Node3D:
@@ -330,6 +356,18 @@ func animate_procedural(action_name: String, delta: float) -> void:
 			head_pivot.rotation.y = 0.0
 
 		_:
+			if broken_hope_mode:
+				# Act III Titan-Fall Broken-Hope Huddle: crouched low, arms cradling head/infant, subtle trembling
+				var tr := _anim_time * 19.0
+				body_pivot.rotation.x = lerpf(body_pivot.rotation.x, -deg_to_rad(52.0), clampf(delta * 6.0, 0.0, 1.0))
+				body_pivot.position.y = _base_hip_y * 0.68 + sin(tr) * 0.008
+				left_arm_pivot.rotation.x = -deg_to_rad(68.0) + sin(tr * 1.1) * 0.04
+				right_arm_pivot.rotation.x = -deg_to_rad(68.0) - sin(tr * 1.1) * 0.04
+				left_arm_pivot.rotation.z = -deg_to_rad(18.0)
+				right_arm_pivot.rotation.z = deg_to_rad(18.0)
+				head_pivot.rotation.x = -deg_to_rad(18.0)
+				head_pivot.rotation.y = sin(tr * 0.7) * 0.06
+				return
 			# Natural idle foraging / breathing / curious scanning
 			var t := _anim_time * 2.1
 			body_pivot.rotation.x = lerpf(body_pivot.rotation.x, -_base_lean_rad, clampf(delta * 6.0, 0.0, 1.0))
@@ -344,6 +382,29 @@ func animate_procedural(action_name: String, delta: float) -> void:
 
 
 static var _shared_mat_cache: Dictionary = {}
+
+
+func _make_coat_material(col: Color, rough: float, is_eye: bool) -> Material:
+	if DisplayServer.get_name().to_lower().contains("headless"):
+		return _make_mat(col, rough, false)
+	if _coat_shader_cached == null and ResourceLoader.exists("res://shaders/lookdev_primate_coat.gdshader"):
+		_coat_shader_cached = load("res://shaders/lookdev_primate_coat.gdshader") as Shader
+	if _coat_shader_cached == null:
+		return _make_mat(col, rough, false)
+	var sm := ShaderMaterial.new()
+	sm.shader = _coat_shader_cached
+	sm.set_shader_parameter("base_coat_color", col)
+	sm.set_shader_parameter("is_eye_surface", is_eye)
+	sm.set_shader_parameter("rim_tint_color", Color(0.91, 0.66, 0.34))
+	sm.set_shader_parameter("rim_strength", 0.22)
+	sm.set_shader_parameter("active_cone_illumination", 0.0)
+	if is_eye:
+		_eye_shader_mat = sm
+	elif _fur_shader_mat == null:
+		_fur_shader_mat = sm
+	else:
+		_skin_shader_mat = sm
+	return sm
 
 
 func _make_mat(col: Color, rough: float, emissive: bool = false) -> StandardMaterial3D:

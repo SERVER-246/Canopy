@@ -18,7 +18,8 @@ var habituation: HabituationTracker = HabituationTracker.new()
 var observation_queue: ObservationQueue = ObservationQueue.new()
 
 var simulation_time_sec: float = 0.0
-var base_heat: float = 0.0 ## [0.0, 100.0] acoustic/exhaust attraction level for current camp
+var base_heat: float = 0.0 ## [0.0, 100.0] global island_hunting_heat / camp attraction level
+var camp_defense_heat: float = 0.0 ## [0.0, 45.0] fast-decaying local defense heat (<=40m of camp while hostiles <=55m)
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -42,6 +43,7 @@ func initialize_island() -> void:
 	observation_queue.clear()
 	simulation_time_sec = 0.0
 	base_heat = 0.0
+	camp_defense_heat = 0.0
 
 	for species_id: String in species_profiles.keys():
 		var profile: SpeciesProfile = species_profiles[species_id]
@@ -86,6 +88,8 @@ func step_simulation(delta: float) -> void:
 		base_heat = maxf(0.0, base_heat - 0.12 * delta)
 		if int(prev_h) != int(base_heat):
 			EventBus.base_heat_changed.emit(base_heat)
+	if camp_defense_heat > 0.0:
+		camp_defense_heat = maxf(0.0, camp_defense_heat - 0.65 * delta)
 	hazard_grid.decay_all(delta)
 	observation_queue.step_and_flush(delta, simulation_time_sec, _commit_observation)
 
@@ -169,10 +173,106 @@ func on_new_mercenary_respawn(camp_pos: Vector3, death_pos: Vector3, keep_siege_
 		provoked_cells.clear()
 		provoked_cell_timers.clear()
 		provoked_species.clear()
+		camp_defense_heat = 0.0
+		# Immediately drop active non-Siege aggro & push campers >=55m clear BEFORE EventBus.player_respawned emits!
+		if is_inside_tree():
+			for n: Node in get_tree().get_nodes_in_group("primates"):
+				if n is PrimateAgent:
+					var ape := n as PrimateAgent
+					if ape.is_passive_wounded or ape.is_raid_captain or ape.state == PrimateAgent.AIState.DEAD:
+						continue
+					if ape.state in [
+						PrimateAgent.AIState.COMBAT_TACTICAL,
+						PrimateAgent.AIState.DRAGGING_PLAYER,
+						PrimateAgent.AIState.APPROACHING_STEAL_ITEM,
+						PrimateAgent.AIState.STEAL_AND_BACKFIRE,
+						PrimateAgent.AIState.SILENT_RAID_CAMP,
+					]:
+						ape.state = PrimateAgent.AIState.PATROL_NATURAL
+					ape._dragged_player = null
+					ape.bluff_charge_testing = false
+					ape.detection_meter = 0.0
+					ape.alerted_by_courier = false
+					ape.mate_grief_active = false
+					var horiz_d := Vector2(ape.global_position.x - camp_pos.x, ape.global_position.z - camp_pos.z).length()
+					if horiz_d < 55.0:
+						var away_2d := Vector2(ape.global_position.x - camp_pos.x, ape.global_position.z - camp_pos.z)
+						if away_2d.length_squared() < 0.01:
+							var fallback_ang := float(ape.get_instance_id() % 360) * 0.017453
+							away_2d = Vector2(cos(fallback_ang), sin(fallback_ang))
+						away_2d = away_2d.normalized()
+						var reloc_pos := Vector3(camp_pos.x + away_2d.x * 68.0, camp_pos.y, camp_pos.z + away_2d.y * 68.0)
+						var found_dry := false
+						var base_ang := atan2(away_2d.y, away_2d.x)
+						for ring_r: float in [64.0, 74.0, 82.0, 58.0, 85.0]:
+							for step_i: int in range(16):
+								var ang := base_ang + (float(step_i) / 16.0) * TAU
+								var cx := camp_pos.x + cos(ang) * ring_r
+								var cz := camp_pos.z + sin(ang) * ring_r
+								if Vector2(cx, cz).length() > 415.0:
+									continue
+								if get_tree().current_scene is PelagusIslandBuilder:
+									if PelagusIslandBuilder.get_water_depth_at(cx, cz) < 0.45:
+										reloc_pos = Vector3(cx, PelagusIslandBuilder.sample_height(cx, cz) + 0.15, cz)
+										found_dry = true
+										break
+								else:
+									reloc_pos = Vector3(cx, camp_pos.y, cz)
+									found_dry = true
+									break
+							if found_dry:
+								break
+						if not found_dry:
+							var flat_c := Vector2(reloc_pos.x, reloc_pos.z)
+							if flat_c.length() > 415.0:
+								flat_c = flat_c.normalized() * 415.0
+							reloc_pos.x = flat_c.x
+							reloc_pos.z = flat_c.y
+							if get_tree().current_scene is PelagusIslandBuilder:
+								reloc_pos.y = PelagusIslandBuilder.sample_height(reloc_pos.x, reloc_pos.z) + 0.15
+						ape.global_position = reloc_pos
+						ape.velocity = Vector3.ZERO
+						ape.is_on_canopy = false
+						ape._canopy_climbing_trunk = false
+						ape._canopy_path = PackedVector3Array()
+						if Vector2(ape.nest_position.x - camp_pos.x, ape.nest_position.z - camp_pos.z).length() < 55.0:
+							ape.nest_position = reloc_pos
+					ape._patrol_target = ape.nest_position
 	var camp_cell := _to_territory_cell(camp_pos)
 	var death_cell := _to_territory_cell(death_pos)
 	cell_paranoia[camp_cell] = maxf(float(cell_paranoia.get(camp_cell, 0.0)), 0.55)
 	cell_paranoia[death_cell] = maxf(float(cell_paranoia.get(death_cell, 0.0)), 0.55)
+
+
+## Heat Matrix Split (`GEMINI.md` & `GAMEPLAY_BALANCE_SHEET.md`):
+## Returns true ONLY when `shot_pos` is <= 40m from active Forward Camp AND at least one hostile/raiding primate
+## currently threatens the camp perimeter (<= 55m). Unprovoked porch-sniping outward returns false!
+func is_camp_defense_engagement(shot_pos: Vector3, tree_override: SceneTree = null) -> bool:
+	var tree: SceneTree = tree_override if tree_override != null else (get_tree() if is_inside_tree() else null)
+	if tree == null:
+		return false
+	var camps := tree.get_nodes_in_group("forward_camp")
+	if camps.is_empty() or not (camps[0] is Node3D):
+		return false
+	var camp_pos := (camps[0] as Node3D).global_position
+	if shot_pos.distance_to(camp_pos) > 40.0:
+		return false
+	if has_node("/root/GameState") and GameState.sample_9_siege_active:
+		return true
+	for n: Node in tree.get_nodes_in_group("primates"):
+		if n is PrimateAgent:
+			var ape := n as PrimateAgent
+			if ape.state == PrimateAgent.AIState.DEAD or ape.is_passive_wounded:
+				continue
+			if ape.global_position.distance_to(camp_pos) <= 55.0:
+				if ape.is_raid_captain or ape.state in [
+					PrimateAgent.AIState.COMBAT_TACTICAL,
+					PrimateAgent.AIState.SILENT_RAID_CAMP,
+					PrimateAgent.AIState.APPROACHING_STEAL_ITEM,
+					PrimateAgent.AIState.STEAL_AND_BACKFIRE,
+				]:
+					return true
+	return false
 
 
 func is_radio_comms_jammed() -> bool:
@@ -185,6 +285,11 @@ func is_radio_comms_jammed() -> bool:
 func emit_acoustic_stimulus(sound_pos: Vector3, loudness: float, sound_kind: String, tree: SceneTree) -> void:
 	if tree == null:
 		return
+	var in_camp_defense := is_camp_defense_engagement(sound_pos, tree)
+	if in_camp_defense and sound_kind in ["gunshot", "loud_shot", "explosion", "flare"]:
+		# Pure defensive camp-ring engagement feeds fast-decaying camp_defense_heat (ZERO island_hunting_heat spike!)
+		camp_defense_heat = clampf(camp_defense_heat + 6.5, 0.0, 45.0)
+
 	var pruned: Array[Dictionary] = []
 	for rec: Dictionary in recent_gunshots:
 		if simulation_time_sec - float(rec.get("time", -999.0)) <= 25.0:
@@ -306,7 +411,9 @@ func register_world_hazard(world_pos: Vector3, hazard_type: String, severity: fl
 	var danger := hazard_grid.get_cell_danger(world_pos)
 	EventBus.hazard_registered.emit(cell, hazard_type, danger)
 	if hazard_type in ["gunshot", "explosion", "noise"]:
-		if is_inside_tree():
+		if is_camp_defense_engagement(world_pos):
+			camp_defense_heat = clampf(camp_defense_heat + severity * 6.5, 0.0, 45.0)
+		elif is_inside_tree():
 			var camps := get_tree().get_nodes_in_group("forward_camp")
 			if not camps.is_empty() and camps[0] is Node3D:
 				var camp_pos := (camps[0] as Node3D).global_position
@@ -321,7 +428,10 @@ func register_world_hazard(world_pos: Vector3, hazard_type: String, severity: fl
 	return cell
 
 
-func register_non_lethal_disruptor(species_id: String, tool_id: String) -> Dictionary:
+func register_non_lethal_disruptor(species_id: String, tool_id: String, source_pos: Vector3 = Vector3.INF) -> Dictionary:
+	if source_pos != Vector3.INF and is_camp_defense_engagement(source_pos):
+		# Zero weapon-habituation learning pollution on pure defensive camp-ring survival!
+		return {"effectiveness": 1.0, "ignore_disruptor": false, "lock_on_source": false, "use_count": 0}
 	var response := habituation.register_disruptor_use(species_id, tool_id, simulation_time_sec)
 	EventBus.habituation_triggered.emit(species_id, tool_id, response)
 	return response
@@ -371,6 +481,7 @@ func get_debug_snapshot(species_id: String, state: String = "ENCOUNTER_TENT_DOOR
 		"species_id": species_id,
 		"awareness_tier": get_awareness_tier(species_id),
 		"base_heat": snappedf(base_heat, 0.1),
+		"camp_defense_heat": snappedf(camp_defense_heat, 0.1),
 		"max_paranoia": snappedf(max_paranoia, 0.01),
 		"radio_jammed": is_radio_comms_jammed(),
 		"active_hazard_cells": hazard_grid.get_active_cell_count(),
@@ -393,6 +504,7 @@ func to_dict() -> Dictionary:
 	return {
 		"simulation_time_sec": simulation_time_sec,
 		"base_heat": base_heat,
+		"camp_defense_heat": camp_defense_heat,
 		"species_awareness_tier": species_awareness_tier.duplicate(true),
 		"provoked_species": provoked_species.duplicate(true),
 		"provoked_cells": provoked_cells.duplicate(true),
@@ -406,6 +518,7 @@ func to_dict() -> Dictionary:
 func from_dict(data: Dictionary) -> void:
 	simulation_time_sec = float(data.get("simulation_time_sec", 0.0))
 	base_heat = float(data.get("base_heat", 0.0))
+	camp_defense_heat = float(data.get("camp_defense_heat", 0.0))
 	var tiers: Variant = data.get("species_awareness_tier", {})
 	if tiers is Dictionary:
 		for sp_id: Variant in tiers.keys():

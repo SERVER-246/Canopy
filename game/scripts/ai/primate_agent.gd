@@ -130,6 +130,9 @@ var _corpse_scan_cooldown: float = 0.0
 var _player_cache_timer: float = 0.0
 var _cached_player: Node3D = null
 var _fence_vault_timer: float = 0.0
+var _spoor_trail_timer: float = 0.0
+var _coat_sync_timer: float = 0.0
+var broken_hope_sanctuary: bool = false ## Act III Titan-Fall broken-hope passive survivor state!
 var _patrol_target: Vector3 = Vector3.ZERO
 var _canopy_path: PackedVector3Array = PackedVector3Array()
 var _canopy_idx: int = 0
@@ -399,6 +402,7 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_handle_slide_collisions(delta)
 	_enforce_terrain_floor()
+	_step_coat_shader_and_spoor(delta, player)
 	if velocity.x * velocity.x + velocity.z * velocity.z > 0.25 and visual_anchor != null:
 		var target_yaw := atan2(-velocity.x, -velocity.z)
 		visual_anchor.rotation.y = lerp_angle(visual_anchor.rotation.y, target_yaw, clampf(delta * 10.0, 0.0, 1.0))
@@ -423,12 +427,107 @@ func _enforce_terrain_floor() -> void:
 				global_position.y = lerpf(global_position.y, min_canopy_y + 1.5, 0.25)
 			velocity.y = 0.0
 			return
+		if is_on_canopy:
+			if global_position.y < ground_y:
+				global_position.y = ground_y
+				if velocity.y < 0.0:
+					velocity.y = 0.0
+			return
+		# Solid-vs-Soft Jolt Physics Contract: Raycast from above max(ape.y, sample_y) onto actual trimesh/landmark triangle plane
+		# so 10m concave slope chords never sink apes AND underground edge cases snap cleanly back onto surface!
+		var sample_y := ground_y
+		if get_world_3d() != null and get_world_3d().direct_space_state != null:
+			var ray_top_y := maxf(global_position.y, sample_y) + 2.2
+			var ray_bot_y := minf(global_position.y, sample_y) - 2.5
+			var rq := PhysicsRayQueryParameters3D.create(
+				Vector3(global_position.x, ray_top_y, global_position.z),
+				Vector3(global_position.x, ray_bot_y, global_position.z),
+				1
+			)
+			rq.exclude = [get_rid()]
+			var hit := get_world_3d().direct_space_state.intersect_ray(rq)
+			if not hit.is_empty() and hit["collider"] is StaticBody3D and (hit["normal"] as Vector3).y > 0.38:
+				ground_y = maxf(sample_y, (hit["position"] as Vector3).y)
 		if global_position.y < ground_y:
 			global_position.y = ground_y
 			if velocity.y < 0.0:
 				velocity.y = 0.0
-		if is_on_canopy:
-			return
+		elif velocity.y <= 0.1 and (global_position.y - ground_y) < 0.44:
+			global_position.y = move_toward(global_position.y, ground_y, 0.26)
+
+
+func _step_coat_shader_and_spoor(delta: float, player: Node3D) -> void:
+	if DisplayServer.get_name().to_lower().contains("headless") or not is_inside_tree():
+		return
+	var scene := get_tree().current_scene
+	var dist_p := global_position.distance_to(player.global_position) if player != null else 999.0
+
+	# 1) Update Stylized Primate Coat Shader (zone-tinted Fresnel rim + light-gated tapetum eye-glint + Thermal mud stealth!)
+	_coat_sync_timer -= delta
+	if _coat_sync_timer <= 0.0 and proc_rig != null and dist_p <= 90.0:
+		_coat_sync_timer = 0.16
+		var wetness := 0.20
+		var thermal_on := false
+		var day_f := GameState.get_daylight_factor()
+		if scene is PelagusIslandBuilder:
+			var pib := scene as PelagusIslandBuilder
+			if pib.weather_controller != null:
+				wetness = maxf(0.16, pib.weather_controller.rain_intensity)
+			if pib.thermal_optics != null:
+				thermal_on = pib.thermal_optics.is_thermal_enabled
+		var cone_illum := 0.0
+		if player is PlayerController and (player as PlayerController).flashlight_on and dist_p <= 28.0:
+			var pc := player as PlayerController
+			var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+			var beam_fwd := (-cam.global_transform.basis.z) if cam != null else (-pc.global_transform.basis.z)
+			var to_ape := (global_position + Vector3(0.0, 0.9, 0.0) - pc.global_position)
+			if to_ape.length_squared() > 0.05:
+				var align := beam_fwd.normalized().dot(to_ape.normalized())
+				if align > 0.86:
+					cone_illum = maxf(cone_illum, smoothstep(0.86, 0.96, align) * (1.0 - clampf(dist_p / 28.0, 0.0, 1.0)))
+		if camp_ref != null and camp_ref.floodlights_intact and camp_ref.generator != null and camp_ref.generator.is_running:
+			var d_camp := global_position.distance_to(camp_ref.global_position)
+			if d_camp <= 21.0:
+				cone_illum = maxf(cone_illum, (1.0 - d_camp / 21.0) * 0.78)
+		for wi: Node in get_tree().get_nodes_in_group("world_items"):
+			if wi is WorldItem and (wi as WorldItem).item_id in ["road_flare", "flare_gun"] and (wi as WorldItem).is_live_thrown:
+				var df := global_position.distance_to((wi as Node3D).global_position)
+				if df <= 13.0:
+					cone_illum = maxf(cone_illum, 1.0 - df / 13.0)
+		var biome := PelagusIslandBuilder.get_biome_at_position(global_position) if scene is PelagusIslandBuilder else 1
+		var rim_col := Color(0.91, 0.66, 0.34) if (biome in [1, 5] and day_f > 0.25) else Color(0.46, 0.64, 0.68)
+		var rim_str := lerpf(0.06, 0.24, day_f) + cone_illum * 0.22
+		proc_rig.update_coat_environment(wetness, thermal_on, is_mud_masked, cone_illum, rim_col, rim_str)
+
+	# 2) Immersion #5: Heavy-ape pressed mud knuckle-prints & wounded glistening blood flecks on trails!
+	_spoor_trail_timer -= delta
+	var horiz_spd := Vector2(velocity.x, velocity.z).length()
+	if _spoor_trail_timer <= 0.0 and not is_on_canopy and horiz_spd > 1.25 and dist_p <= 54.0 and scene != null:
+		var is_wounded := (hp < max_hp * 0.72)
+		var is_heavy := (profile != null and profile.taxonomic_group in ["Gorilla", "Orangutan"])
+		var wet_ground := (scene is PelagusIslandBuilder and ((scene as PelagusIslandBuilder).weather_controller != null and (scene as PelagusIslandBuilder).weather_controller.rain_intensity > 0.32 or PelagusIslandBuilder.get_water_depth_at(global_position.x, global_position.z) > 0.02))
+		if is_wounded or is_heavy or wet_ground:
+			_spoor_trail_timer = 1.45 if is_wounded else 1.95
+			var spoor := MeshInstance3D.new()
+			var scyl := CylinderMesh.new()
+			var r_spoor := 0.13 if is_wounded else (0.19 if is_heavy else 0.14)
+			scyl.top_radius = r_spoor
+			scyl.bottom_radius = r_spoor * 1.06
+			scyl.height = 0.022
+			scyl.radial_segments = 8
+			var smat := StandardMaterial3D.new()
+			smat.albedo_color = Color(0.46, 0.05, 0.04, 0.88) if is_wounded else Color(0.08, 0.07, 0.06, 0.74)
+			smat.roughness = 0.16
+			smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			scyl.material = smat
+			spoor.mesh = scyl
+			spoor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			scene.add_child(spoor)
+			spoor.global_position = Vector3(global_position.x + _rng.randf_range(-0.18, 0.18), global_position.y + 0.02, global_position.z + _rng.randf_range(-0.18, 0.18))
+			var tw := spoor.create_tween()
+			tw.tween_interval(32.0)
+			tw.tween_property(smat, "albedo_color:a", 0.0, 4.0)
+			tw.tween_callback(spoor.queue_free)
 
 
 ## Real 130° Vision Cone + 3D LOS Raycast + Crouch/Brush Stealth + Acoustic Hearing (`Fixes Flaw A4`!)
@@ -565,18 +664,21 @@ func _tick_investigate_sound(delta: float, player: Node3D) -> void:
 
 
 func _tick_passive_wounded(delta: float, player: Node3D) -> void:
+	if broken_hope_sanctuary and proc_rig != null:
+		proc_rig.broken_hope_mode = true
 	anim_adapter.play_action("idle_forage")
 	if _special_cooldown <= 0.0:
 		_special_cooldown = _rng.randf_range(6.5, 11.5)
 		if player != null and global_position.distance_to(player.global_position) <= 45.0:
 			AudioDirector.play_cue("wounded_ape_whimper", global_position, 0.35, "PrimateBus")
-	if player != null and global_position.distance_to(player.global_position) < 9.0:
+	var flee_trigger_r := 13.5 if broken_hope_sanctuary else 9.0
+	if player != null and global_position.distance_to(player.global_position) < flee_trigger_r:
 		var away := global_position - player.global_position
 		away.y = 0.0
 		if away.length_squared() > 0.01:
-			var flee_pt := global_position + away.normalized() * 3.0
-			if flee_pt.distance_to(nest_position) <= 10.0:
-				_move_toward_point(flee_pt, profile.move_speed * 0.32, delta)
+			var flee_pt := global_position + away.normalized() * (4.2 if broken_hope_sanctuary else 3.0)
+			if flee_pt.distance_to(nest_position) <= 11.0:
+				_move_toward_point(flee_pt, profile.move_speed * (0.38 if broken_hope_sanctuary else 0.32), delta)
 				return
 	velocity.x = move_toward(velocity.x, 0.0, 8.0 * delta)
 	velocity.z = move_toward(velocity.z, 0.0, 8.0 * delta)
@@ -702,10 +804,12 @@ func _handle_fence_obstacle(fence: PerimeterDefense, delta: float) -> void:
 		var leap_dir := (camp_ref.global_position - global_position) if camp_ref != null else Vector3.FORWARD
 		leap_dir.y = 0.0
 		if leap_dir.length_squared() > 0.01 and not _fence_leap_active:
-			_fence_leap_active = true
-			_fence_leap_start = global_position
-			_fence_leap_end = global_position + leap_dir.normalized() * 2.2
-			_fence_leap_u = 0.0
+			var candidate_end := global_position + leap_dir.normalized() * 2.2
+			if _is_vault_landing_clear(candidate_end, fence):
+				_fence_leap_active = true
+				_fence_leap_start = global_position
+				_fence_leap_end = candidate_end
+				_fence_leap_u = 0.0
 		return
 
 	_fence_vault_timer += delta
@@ -716,11 +820,29 @@ func _handle_fence_obstacle(fence: PerimeterDefense, delta: float) -> void:
 		across_dir.y = 0.0
 		if across_dir.length_squared() < 0.01:
 			across_dir = Vector3.BACK
-		_fence_leap_active = true
-		_fence_leap_start = global_position
-		_fence_leap_end = global_position + across_dir.normalized() * 2.2
-		_fence_leap_u = 0.0
-		anim_adapter.play_action("climb_canopy")
+		var candidate_end2 := global_position + across_dir.normalized() * 2.2
+		if _is_vault_landing_clear(candidate_end2, fence):
+			_fence_leap_active = true
+			_fence_leap_start = global_position
+			_fence_leap_end = candidate_end2
+			_fence_leap_u = 0.0
+			anim_adapter.play_action("climb_canopy")
+
+
+func _is_vault_landing_clear(target_end: Vector3, fence: PerimeterDefense) -> bool:
+	if not is_inside_tree() or get_world_3d() == null or get_world_3d().direct_space_state == null:
+		return true
+	var rq := PhysicsRayQueryParameters3D.create(
+		global_position + Vector3(0.0, 1.0, 0.0),
+		target_end + Vector3(0.0, 1.0, 0.0),
+		1
+	)
+	var excl: Array[RID] = [get_rid()]
+	if fence != null:
+		excl.append(fence.get_rid())
+	rq.exclude = excl
+	var hit := get_world_3d().direct_space_state.intersect_ray(rq)
+	return hit.is_empty() or not (hit["collider"] is StaticBody3D)
 
 
 func _tick_patrol(delta: float, player: Node3D) -> void:
@@ -1910,7 +2032,7 @@ func _transition_to_dead_corpse(attacker_pos: Vector3, was_quiet_kill: bool) -> 
 		visual_anchor.rotation_degrees.x = 90.0
 		visual_anchor.position.y = 0.25
 	anim_adapter.play_action("die")
-	GameState.record_primate_kill(is_alpha)
+	GameState.record_primate_kill(is_alpha, species_id)
 
 	# Notify DynamicWildlifeDirector (depletes living pool & stacks Alpha Fury if farming regulars — Q1.1!)
 	if is_inside_tree() and get_tree().current_scene is PelagusIslandBuilder:
@@ -1993,7 +2115,7 @@ func receive_non_lethal_disruptor(tool_id: String, source_pos: Vector3) -> Dicti
 	# Tapanuli learns mud thermal camo after witnessing Thermal/Flare usage (`Q3.5b`)!
 	if species_id == "tapanuli_orangutan" and tool_id == "flare_gun":
 		is_mud_masked = true
-	var resp := IslandBlackboard.register_non_lethal_disruptor(species_id, tool_id)
+	var resp := IslandBlackboard.register_non_lethal_disruptor(species_id, tool_id, source_pos)
 	if bool(resp["lock_on_source"]):
 		state = AIState.COMBAT_TACTICAL
 		active_tactic = "PIN_AND_FLANK"
@@ -2124,7 +2246,10 @@ func _perform_melee_attack(player: Node3D) -> void:
 	IslandBlackboard.report_combat_outcome(species_id, active_encounter_context, active_tactic, "RAID_SUCCESS", 0.9, true)
 
 
-func _notify_nearby_troop_witnesses(_attacker_pos: Vector3, require_los_for_quiet_kill: bool = false) -> int:
+func _notify_nearby_troop_witnesses(attacker_pos: Vector3, require_los_for_quiet_kill: bool = false) -> int:
+	# Pure defensive camp-ring survival (<=40m of camp while hostiles threaten <=55m) skips global weapon-learning pollution!
+	if IslandBlackboard.is_camp_defense_engagement(attacker_pos):
+		return 0
 	var alerted: int = 0
 	for node: Node in get_tree().get_nodes_in_group("primates"):
 		if node == self or not (node is PrimateAgent):
@@ -2237,8 +2362,20 @@ func _tick_canopy_movement(delta: float, _player: Node3D) -> void:
 		_canopy_leap_u = minf(1.0, _canopy_leap_u + (profile.sprint_speed * delta) / span)
 		var base_pt := _canopy_leap_start.lerp(wp, _canopy_leap_u)
 		base_pt.y += sin(_canopy_leap_u * PI) * minf(2.4, span * 0.16)
+		# Wall-clip guard: abort parabolic leap cleanly if a cliff/landmark StaticBody3D blocks the arc!
+		if is_inside_tree() and get_world_3d() != null and get_world_3d().direct_space_state != null and global_position.distance_squared_to(base_pt) > 0.002:
+			var lq := PhysicsRayQueryParameters3D.create(global_position, base_pt, 1)
+			lq.exclude = [get_rid()]
+			var lhit := get_world_3d().direct_space_state.intersect_ray(lq)
+			if not lhit.is_empty() and lhit["collider"] is StaticBody3D:
+				is_on_canopy = false
+				_canopy_path = PackedVector3Array()
+				velocity = Vector3.ZERO
+				return
 		velocity = (base_pt - global_position) / maxf(0.008, delta)
 		if _canopy_leap_u >= 0.99 or global_position.distance_to(wp) < 1.1:
+			if is_inside_tree() and get_tree().current_scene != null and get_tree().current_scene.has_method("notify_canopy_branch_landing"):
+				get_tree().current_scene.notify_canopy_branch_landing(wp)
 			_canopy_leap_start = wp
 			_canopy_leap_u = 0.0
 			_canopy_idx += 1

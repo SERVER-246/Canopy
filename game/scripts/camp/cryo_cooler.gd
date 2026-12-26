@@ -21,6 +21,76 @@ var _last_emitted_power_mode: int = -1
 var _last_emitted_spoil_sec: int = -1
 var _last_emitted_count: int = -1
 var _spoil_warned: bool = false
+var _vial_meshes: Array[MeshInstance3D] = []
+var _vial_mats: Array[StandardMaterial3D] = []
+var _vial_flicker_clock: float = 0.0
+
+
+func build_physical_vial_bay() -> void:
+	## Immersion #4: 10 physical glass sample vial tubes (2x5 rack) glowing cyan 1-by-1, flickering amber <15% fuel, or cracked if smashed!
+	if not _vial_meshes.is_empty():
+		return
+	var bay_root := Node3D.new()
+	bay_root.name = "PhysicalSampleVialBay"
+	add_child(bay_root)
+	for i: int in range(10):
+		var col_idx: int = i % 5
+		var row_idx: int = int(i / 5)
+		var vx: float = -0.34 + float(col_idx) * 0.17
+		var vz: float = -0.10 + float(row_idx) * 0.18
+		var vmi := MeshInstance3D.new()
+		var vcyl := CylinderMesh.new()
+		vcyl.top_radius = 0.032
+		vcyl.bottom_radius = 0.032
+		vcyl.height = 0.21
+		vcyl.radial_segments = 10
+		var vmat := StandardMaterial3D.new()
+		vmat.albedo_color = Color(0.08, 0.12, 0.14, 0.85)
+		vmat.roughness = 0.14
+		vmat.metallic = 0.25
+		vmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		vcyl.material = vmat
+		vmi.mesh = vcyl
+		vmi.position = Vector3(vx, 0.72, vz)
+		bay_root.add_child(vmi)
+		_vial_meshes.append(vmi)
+		_vial_mats.append(vmat)
+	_sync_physical_vials(0.0)
+
+
+func _sync_physical_vials(delta: float) -> void:
+	if _vial_mats.is_empty():
+		return
+	_vial_flicker_clock += delta
+	var stored_count := GameState.stored_samples.size()
+	var powered := is_powered()
+	var low_fuel := (generator_ref != null and (generator_ref.fuel_sec / maxf(1.0, CampGenerator.MAX_FUEL_SEC)) < 0.15)
+	var flicker := 0.55 + 0.45 * sin(_vial_flicker_clock * 15.0)
+
+	for i: int in range(_vial_mats.size()):
+		var vm := _vial_mats[i]
+		var vmi := _vial_meshes[i]
+		if is_smashed:
+			vmi.rotation_degrees.z = 24.0 if (i % 2 == 0) else -28.0
+			vm.albedo_color = Color(0.24, 0.08, 0.08, 0.72)
+			vm.emission_enabled = false
+		else:
+			vmi.rotation_degrees.z = 0.0
+			if i < stored_count:
+				vm.emission_enabled = true
+				if powered and not low_fuel:
+					# Locked Visor Cyan #4ADBC8
+					vm.albedo_color = Color(0.29, 0.86, 0.78, 0.94)
+					vm.emission = Color(0.29, 0.86, 0.78)
+					vm.emission_energy_multiplier = 2.4
+				else:
+					# Low-fuel / unpowered Threat Amber #E59A2B warning flicker!
+					vm.albedo_color = Color(0.90, 0.60, 0.17, 0.92)
+					vm.emission = Color(0.90, 0.60, 0.17)
+					vm.emission_energy_multiplier = 1.8 * flicker
+			else:
+				vm.albedo_color = Color(0.08, 0.12, 0.14, 0.68)
+				vm.emission_enabled = false
 
 
 func set_installed(installed: bool) -> void:
@@ -41,6 +111,7 @@ func _physics_process(delta: float) -> void:
 	if _deposit_lock_sec > 0.0:
 		_deposit_lock_sec = maxf(0.0, _deposit_lock_sec - delta)
 	step_cooler(delta)
+	_sync_physical_vials(delta)
 
 
 func is_powered() -> bool:

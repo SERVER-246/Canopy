@@ -418,20 +418,21 @@ func _build_radio_shop_panel() -> void:
 	_shop_panel.add_theme_stylebox_override("panel", s_sb)
 
 	var outer := VBoxContainer.new()
-	outer.add_theme_constant_override("separation", 8)
+	outer.add_theme_constant_override("separation", 6)
 	var header := Label.new()
 	header.text = "AETHELGARD RADIO SUPPLY TERMINAL [TAB / ESC to close — Parachute Crate + Orange Smoke; Claim <45s!]"
 	outer.add_child(header)
 
-	# Dual-Mode Parachute Delivery Selector (Camp Drop Base Price vs. +5% Near-Player Field Air-Drop!)
+	var ledger_sub := Label.new()
+	ledger_sub.text = "CHARGED TO CONTRACT #409 LEDGER  |  Corporate Dynamic Risk Surge applies ONLY to Near-Player Field Drops"
+	ledger_sub.modulate = Color(0.90, 0.62, 0.22)
+	outer.add_child(ledger_sub)
+
+	# Dual-Mode Parachute Delivery Selector (Camp Drop +0% vs. Dynamic Corporate Surge +5% -> +12% -> +20% Near-Player Field Air-Drop!)
 	_shop_delivery_btn = Button.new()
-	_shop_delivery_btn.text = "DELIVERY MODE: [CAMP DROP — Base Cost]  (Click to switch to NEAR-PLAYER FIELD DROP +5%)"
+	_shop_delivery_btn.text = "DELIVERY MODE: [CAMP DROP — +0% Base Cost]  (Click to switch to NEAR-PLAYER FIELD DROP)"
 	_shop_delivery_btn.pressed.connect(func() -> void:
 		_near_player_drop_mode = not _near_player_drop_mode
-		if _near_player_drop_mode:
-			_shop_delivery_btn.text = "DELIVERY MODE: [NEAR-PLAYER FIELD AIR-DROP (+5% Urgent Fee)]  (Click to switch to CAMP DROP)"
-		else:
-			_shop_delivery_btn.text = "DELIVERY MODE: [CAMP DROP — Base Cost]  (Click to switch to NEAR-PLAYER FIELD DROP +5%)"
 		_refresh_shop_ui()
 	)
 	outer.add_child(_shop_delivery_btn)
@@ -468,21 +469,13 @@ func _build_radio_shop_panel() -> void:
 	cols.add_theme_constant_override("separation", 14)
 	scroll.add_child(cols)
 
-	# Column 1: Weapons & Ammo
+	# Column 1: Weapons & Ammo (Synced dynamically from WeaponRegistry!)
 	var c1 := VBoxContainer.new()
 	var h1 := Label.new()
 	h1.text = "-- WEAPONS & AMMO --"
 	c1.add_child(h1)
-	for entry: Array in [
-		["Reserve Ammo Crate ($80)", "ammo_crate"],
-		["Pump-Action Shotgun ($320)", "pump_shotgun"],
-		["Suppressed 9mm Pistol ($240)", "suppressed_pistol"],
-		["Signal Flare Gun ($150)", "flare_gun"],
-		["Tranquilizer Pistol ($280)", "tranq_pistol"],
-		["Semi-Auto Carbine ($520)", "carbine_smg"],
-		["Suppressed Marksman ($640)", "marksman_rifle"],
-	]:
-		_add_shop_item_row(c1, str(entry[0]), str(entry[1]))
+	for wid: String in ["ammo_crate", "pump_shotgun", "suppressed_pistol", "flare_gun", "tranq_pistol", "carbine_smg", "marksman_rifle"]:
+		_add_registry_shop_row(c1, wid)
 	cols.add_child(c1)
 
 	# Column 2: Traps & Throwables
@@ -490,16 +483,8 @@ func _build_radio_shop_panel() -> void:
 	var h2 := Label.new()
 	h2.text = "-- TRAPS & THROWABLES --"
 	c2.add_child(h2)
-	for entry: Array in [
-		["Frag Grenade ($90)", "frag_grenade"],
-		["Flashbang ($75)", "flashbang"],
-		["Road Flare ($40)", "road_flare"],
-		["Bear Trap ($110)", "bear_trap"],
-		["Directional Claymore ($180)", "claymore"],
-		["Acoustic Decoy ($95)", "acoustic_decoy"],
-		["Propane Cylinder ($110)", "propane_tank"],
-	]:
-		_add_shop_item_row(c2, str(entry[0]), str(entry[1]))
+	for wid2: String in ["frag_grenade", "flashbang", "road_flare", "bear_trap", "claymore", "acoustic_decoy", "propane_tank"]:
+		_add_registry_shop_row(c2, wid2)
 	cols.add_child(c2)
 
 	# Column 3: Meds, Upgrades & Camp
@@ -507,15 +492,8 @@ func _build_radio_shop_panel() -> void:
 	var h3 := Label.new()
 	h3.text = "-- MEDS, UPGRADES & CAMP --"
 	c3.add_child(h3)
-	for entry: Array in [
-		["Medical Gauze [4] ($45)", "gauze"],
-		["Tactical Splint [5] ($65)", "splint"],
-		["Adrenaline Stim [6] ($120)", "stim_pack"],
-		["Cryo Ice Pack ($60)", "ice_pack"],
-		["Fuel Jerrycan ($70)", "fuel_jerrycan"],
-		["Camp Repair Kit ($85)", "repair_kit"],
-	]:
-		_add_shop_item_row(c3, str(entry[0]), str(entry[1]))
+	for wid3: String in ["gauze", "splint", "stim_pack", "ice_pack", "fuel_jerrycan", "repair_kit"]:
+		_add_registry_shop_row(c3, wid3)
 
 	_tent_upgrade_btn = Button.new()
 	_tent_upgrade_btn.text = "Reinforce Tent Tier 1 ($220)"
@@ -582,6 +560,14 @@ func _build_radio_shop_panel() -> void:
 	add_child(_shop_panel)
 
 
+func _add_registry_shop_row(parent: Control, item_id: String) -> void:
+	var prof: WeaponProfile = _weapons_meta.get(item_id, null)
+	var disp := prof.display_name if prof != null else item_id.replace("_", " ").capitalize()
+	var cost := prof.shop_cost if prof != null else 50
+	var hotkey := " [4]" if item_id == "gauze" else (" [5]" if item_id == "splint" else (" [6]" if item_id == "stim_pack" else ""))
+	_add_shop_item_row(parent, "%s%s ($%d)" % [disp, hotkey, cost], item_id)
+
+
 func _add_shop_item_row(parent: Control, label: String, item_id: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
@@ -622,6 +608,17 @@ func _drop_bundle() -> void:
 
 
 func _refresh_shop_ui() -> void:
+	var surge_mult: float = 1.05
+	var surge_pct: int = 5
+	if camp_ref != null and camp_ref.has_method("get_near_player_surge_multiplier"):
+		surge_mult = float(camp_ref.get_near_player_surge_multiplier())
+		surge_pct = int(round((surge_mult - 1.0) * 100.0))
+	if _shop_delivery_btn != null:
+		if _near_player_drop_mode:
+			_shop_delivery_btn.text = "DELIVERY MODE: [NEAR-PLAYER FIELD AIR-DROP (+%d%% Corporate Risk Surge)]  (Click for CAMP DROP +0%%)" % surge_pct
+		else:
+			_shop_delivery_btn.text = "DELIVERY MODE: [CAMP DROP — +0%% Base Cost]  (Click for NEAR-PLAYER FIELD DROP +%d%%)" % surge_pct
+
 	if _bundle_status_label != null:
 		if _bundle_cart.is_empty():
 			_bundle_status_label.text = "Bundle Cart (0 items | $0): Click [+] beside items to combine into 1 pod"
@@ -633,7 +630,7 @@ func _refresh_shop_ui() -> void:
 				if prof != null:
 					base_cost += prof.shop_cost
 					names.append(prof.display_name.left(14))
-			var final_cost := int(ceil(float(base_cost) * 1.05)) if _near_player_drop_mode else base_cost
+			var final_cost := int(ceil(float(base_cost) * surge_mult)) if _near_player_drop_mode else base_cost
 			_bundle_status_label.text = "Bundle Cart (%d | $%d): %s" % [_bundle_cart.size(), final_cost, ", ".join(names)]
 	if _bundle_drop_btn != null:
 		_bundle_drop_btn.disabled = _bundle_cart.is_empty()
@@ -1514,7 +1511,7 @@ func _build_dossier_panel() -> void:
 
 	_dossier_header_note = Label.new()
 	_dossier_header_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_dossier_header_note.text = "Stage 1: Scout via [B] Binoculars (+40%), [E] Terrain Clues (+35%) & Combat (+35%). Stage 2: Compile 100% notes at Powered Camp Terminal (+$60)."
+	_dossier_header_note.text = "Stage 1: Scout via [B] Binoculars (+40%%), [E] Terrain Clues (+35%%) & Combat (+35%%). Stage 2: Compile 100%% notes at Powered Camp Terminal (+$%d)." % GameState.RESEARCH_COMPILATION_BOUNTY
 	vb.add_child(_dossier_header_note)
 
 	_dossier_body = RichTextLabel.new()
@@ -1544,7 +1541,7 @@ func _refresh_dossier_contents() -> void:
 		)
 		return
 	if _dossier_header_note != null:
-		_dossier_header_note.text = "Stage 1: Scout via [B] Binoculars (+40%), [E] Terrain Clues (+35%) & Combat (+35%). Stage 2: Compile 100% notes at Powered Camp Terminal (+$60)."
+		_dossier_header_note.text = "Stage 1: Scout via [B] Binoculars (+40%%), [E] Terrain Clues (+35%%) & Combat (+35%%). Stage 2: Compile 100%% notes at Powered Camp Terminal (+$%d)." % GameState.RESEARCH_COMPILATION_BOUNTY
 	var profiles := SpeciesRegistry.load_all_profiles()
 	var lines: Array[String] = []
 	for sp_id: String in SpeciesRegistry.CANON_IDS:
@@ -1576,6 +1573,43 @@ func _draw_reticle_and_overlays(ctrl: Control) -> void:
 	var font := ThemeDB.fallback_font
 	if _is_hud_modal_covering():
 		return
+
+	# 0) Minimal 4-Corner Crysis Peripheral Visor Brackets (Cyan #4ADBC8 -> Amber #E59A2B -> Crimson #C8332B)
+	#    + Immersion #2: Subtle Outer-Rim Specular Rain Droplets when looking up outdoors in rain!
+	var peak_det: float = 0.0
+	if player_ref != null and is_inside_tree():
+		for n_v: Node in get_tree().get_nodes_in_group("primates"):
+			if n_v is PrimateAgent and (n_v as Node3D).global_position.distance_to(player_ref.global_position) <= 44.0:
+				peak_det = maxf(peak_det, (n_v as PrimateAgent).get_detection_level())
+	var visor_col := Color(0.29, 0.86, 0.78, 0.76) # Visor Cyan #4ADBC8
+	if peak_det >= 0.92 or GameState.sample_9_siege_active or (player_ref != null and player_ref.trauma.hp <= 35.0) or (player_ref != null and player_ref.thermal_active):
+		visor_col = Color(0.78, 0.20, 0.17, 0.88) # Hazard Red #C8332B
+	elif peak_det >= 0.24 or IslandBlackboard.base_heat >= 42.0:
+		visor_col = Color(0.90, 0.60, 0.17, 0.82) # Threat Amber #E59A2B
+	var m_pad := 22.0
+	var b_arm := 24.0
+	var b_th := 2.0
+	for br_rect: Rect2 in [
+		Rect2(m_pad, m_pad, b_arm, b_th), Rect2(m_pad, m_pad, b_th, b_arm),
+		Rect2(1280.0 - m_pad - b_arm, m_pad, b_arm, b_th), Rect2(1280.0 - m_pad - b_th, m_pad, b_th, b_arm),
+		Rect2(m_pad, 720.0 - m_pad - b_th, b_arm, b_th), Rect2(m_pad, 720.0 - m_pad - b_arm, b_th, b_arm),
+		Rect2(1280.0 - m_pad - b_arm, 720.0 - m_pad - b_th, b_arm, b_th), Rect2(1280.0 - m_pad - b_th, 720.0 - m_pad - b_arm, b_th, b_arm),
+	]:
+		ctrl.draw_rect(br_rect, visor_col, true)
+
+	if player_ref != null and player_ref.head != null and is_inside_tree() and get_tree().current_scene is PelagusIslandBuilder:
+		var wc := (get_tree().current_scene as PelagusIslandBuilder).weather_controller
+		var look_up_pitch := player_ref.head.rotation.x
+		if wc != null and not wc.is_player_sheltered and wc.rain_intensity > 0.30 and look_up_pitch > 0.20:
+			var drop_alpha := clampf((look_up_pitch - 0.20) * 1.4, 0.0, 0.42) * wc.rain_intensity
+			var t_sec := float(Time.get_ticks_msec()) * 0.001
+			var rim_xs: Array[float] = [68.0, 164.0, 310.0, 965.0, 1110.0, 1212.0, 96.0, 1184.0]
+			var rim_ys: Array[float] = [54.0, 92.0, 44.0, 48.0, 88.0, 62.0, 210.0, 198.0]
+			for di: int in range(rim_xs.size()):
+				var slide_y := fmod(t_sec * (24.0 + float(di % 3) * 9.0) + float(di) * 37.0, 110.0)
+				var dp := Vector2(rim_xs[di] + sin(t_sec + float(di)) * 4.0, rim_ys[di] + slide_y)
+				ctrl.draw_circle(dp, 3.6 + float(di % 2) * 1.4, Color(0.82, 0.92, 0.98, drop_alpha))
+				ctrl.draw_circle(dp + Vector2(-1.0, -1.2), 1.4, Color(1.0, 1.0, 1.0, drop_alpha * 1.15))
 
 	# 1) Cover Vignette & Directional Stealth Awareness Arcs (`P3`, `DS3-Q8-B`, `DS3-Q9`)
 	if not ProfileManager.is_stealth_hud_hidden() and player_ref != null:

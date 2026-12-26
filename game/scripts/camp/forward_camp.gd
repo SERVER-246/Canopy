@@ -224,6 +224,21 @@ func _resolve_airdrop_landing_pos(drop_origin: Vector3, near_player_airdrop: boo
 	return {"ok": true, "pos": landing_pos}
 
 
+## Locked Dynamic Corporate Risk Surge (`CHARGED TO CONTRACT #409 LEDGER`):
+## - Camp Drop: `+0%` (`1.00`)
+## - Near-Player Field Air-Drop: `+5%` (Act I) -> `+12%` (Act II high heat >= 40) -> `+20%` (Night / Sample 9 Siege)!
+func get_near_player_surge_multiplier() -> float:
+	if GameState.is_night() or GameState.sample_9_siege_active:
+		return 1.20
+	if GameState.current_act >= 2 and IslandBlackboard.base_heat >= 40.0:
+		return 1.12
+	return 1.05
+
+
+func get_near_player_surge_percent() -> int:
+	return int(round((get_near_player_surge_multiplier() - 1.0) * 100.0))
+
+
 func order_supply_bundle(item_ids: Array[String], drop_origin: Vector3, near_player_airdrop: bool = false) -> Node3D:
 	if item_ids.is_empty():
 		return null
@@ -245,7 +260,9 @@ func order_supply_bundle(item_ids: Array[String], drop_origin: Vector3, near_pla
 	if valid_ids.is_empty():
 		return null
 
-	var total_cost: int = int(ceil(float(base_total) * 1.05)) if near_player_airdrop else base_total
+	var surge_mult: float = get_near_player_surge_multiplier() if near_player_airdrop else 1.0
+	var surge_pct: int = get_near_player_surge_percent()
+	var total_cost: int = int(ceil(float(base_total) * surge_mult)) if near_player_airdrop else base_total
 	if not GameState.spend_credits(total_cost):
 		return null
 
@@ -281,10 +298,10 @@ func order_supply_bundle(item_ids: Array[String], drop_origin: Vector3, near_pla
 	IslandBlackboard.add_base_heat(SUPPLY_POD_HEAT_SPIKE * (1.25 if near_player_airdrop else 1.0))
 	EventBus.radio_voice_line.emit(
 		"VOICE",
-		"Aethelgard Consolidated Supply Crate (%d items, $%d) inbound%s! Watch for orange smoke — claim within 45s!" % [
+		"Aethelgard Consolidated Supply Crate (%d items, $%d charged to Contract #409 Ledger) inbound%s! Watch for orange smoke — claim within 45s!" % [
 			valid_ids.size(),
 			total_cost,
-			" near your field coordinates (+5%)" if near_player_airdrop else " over Forward Camp"
+			" near your field coordinates (+%d%% risk surge)" % surge_pct if near_player_airdrop else " over Forward Camp (+0%%)"
 		],
 		5.5
 	)
@@ -306,7 +323,9 @@ func order_supply_pod(item_id: String, drop_origin: Vector3, near_player_airdrop
 	if profile == null:
 		return null
 
-	var final_cost: int = int(ceil(float(profile.shop_cost) * 1.05)) if near_player_airdrop else profile.shop_cost
+	var surge_mult_pod: float = get_near_player_surge_multiplier() if near_player_airdrop else 1.0
+	var surge_pct_pod: int = get_near_player_surge_percent()
+	var final_cost: int = int(ceil(float(profile.shop_cost) * surge_mult_pod)) if near_player_airdrop else profile.shop_cost
 	if not GameState.spend_credits(final_cost):
 		return null
 
@@ -354,9 +373,9 @@ func order_supply_pod(item_id: String, drop_origin: Vector3, near_player_airdrop
 		IslandBlackboard.add_base_heat(SUPPLY_POD_HEAT_SPIKE * (1.25 if near_player_airdrop else 1.0))
 		EventBus.radio_voice_line.emit(
 			"VOICE",
-			"Aethelgard Parachute Crate (%s) inbound%s! Watch for orange smoke — claim within 45s before local apes pry it open!" % [
+			"Aethelgard Parachute Crate (%s) inbound%s — charged to Contract #409 Ledger! Claim within 45s before local apes pry it open!" % [
 				profile.display_name,
-				" near your field coordinates (+5%% fee: $%d)" % final_cost if near_player_airdrop else " over Forward Camp ($%d)" % final_cost
+				" near your field coordinates (+%d%% surge: $%d)" % [surge_pct_pod, final_cost] if near_player_airdrop else " over Forward Camp (+0%%: $%d)" % final_cost
 			],
 			5.5
 		)

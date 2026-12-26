@@ -12,9 +12,9 @@ const DAY_DURATION_SEC: float = 1080.0   # 18 real-time minutes (Dawn + Day + Go
 const NIGHT_DURATION_SEC: float = 360.0  # 6 real-time minutes
 const FULL_CYCLE_SEC: float = DAY_DURATION_SEC + NIGHT_DURATION_SEC # 1440s (24 min)
 const REST_TIME_MULTIPLIER: float = 6.0
-const CLEAN_SURVIVAL_BONUS_CREDITS: int = 250
+const CLEAN_SURVIVAL_BONUS_CREDITS: int = 200
 const VECTOR_STERILIZATION_BONUS_CREDITS: int = 25
-const RESEARCH_COMPILATION_BOUNTY: int = 60
+const RESEARCH_COMPILATION_BOUNTY: int = 75
 const SEQUENTIAL_TIER_GATING: bool = false # Locked Q2.3: True Open World (all 10 Alphas huntable in any order)
 
 const MOON_PHASE_WAXING := "WAXING_QUARTER"
@@ -32,7 +32,7 @@ const ENDING_APEX_WITNESS := "apex_witness"
 var current_sector: int = 1
 var active_camp_clearing: int = 1
 var current_act: int = 1
-var credits: int = 250
+var credits: int = 200
 var audio_upgrade_tier: int = 0 # 0 = heavy monster distortion, 1 = clearer, 2 = raw truth
 var optics_upgraded: bool = false
 var suppressor_upgraded: bool = false
@@ -92,7 +92,7 @@ func reset_campaign() -> void:
 	current_sector = 1
 	active_camp_clearing = 1
 	current_act = 1
-	credits = 250
+	credits = 200
 	audio_upgrade_tier = 0
 	optics_upgraded = false
 	suppressor_upgraded = false
@@ -287,10 +287,14 @@ func mark_first_blood() -> void:
 	first_blood_drawn = true
 
 
-func record_primate_kill(is_alpha: bool = false) -> void:
+func record_primate_kill(is_alpha: bool = false, species_id: String = "") -> void:
 	first_blood_drawn = true
 	total_primates_killed += 1
-	var bounty: int = 350 if is_alpha else 75
+	var bounty: int = 40 if current_act <= 1 else 30
+	if is_alpha:
+		# Total Alpha sample value (kill + Cryo deposit): $450 (#01-08 = $300 + $150) / $600 (#09-10 Gorillas = $400 + $200)!
+		var is_apex_gorilla := species_id in ["western_lowland_gorilla", "eastern_mountain_gorilla"]
+		bounty = 400 if is_apex_gorilla else 300
 	add_credits(bounty)
 	EventBus.bounty_awarded.emit(bounty, "ALPHA TARGET DOWN" if is_alpha else "CARRIER NEUTRALIZED")
 
@@ -421,8 +425,9 @@ func store_sample(sample_number: int, species_id: String) -> void:
 	lost_species_needing_replacement.erase(species_id)
 	if not rewarded_sample_deposits.has(sample_number):
 		rewarded_sample_deposits.append(sample_number)
-		add_credits(150)
-		EventBus.bounty_awarded.emit(150, "SAMPLE #%02d CHILLED" % sample_number)
+		var deposit_bounty: int = 200 if (sample_number >= 9 or species_id in ["western_lowland_gorilla", "eastern_mountain_gorilla"]) else 150
+		add_credits(deposit_bounty)
+		EventBus.bounty_awarded.emit(deposit_bounty, "SAMPLE #%02d CHILLED" % sample_number)
 	EventBus.sample_extracted.emit(sample_number, species_id)
 
 	var count := get_total_secured_sample_count()
@@ -555,8 +560,11 @@ func handle_player_death(death_pos: Vector3, dropped_items: Array, tent_spawn_po
 	if not tent_intact or not bedroll_installed or force_final_failure:
 		return trigger_ending(ENDING_ENDLESS_CYCLE)
 
-	# 22-I: 2.5s KIA blackout advances island clock by +2 in-game hours (120s on 24m cycle)
+	# 22-I + Clause #409-B Signal Order Contract:
+	# IslandBlackboard.on_new_mercenary_respawn() MUST run BEFORE EventBus.player_respawned emits!
 	advance_clock(120.0)
+	if has_node("/root/IslandBlackboard"):
+		get_node("/root/IslandBlackboard").on_new_mercenary_respawn(tent_spawn_pos, death_pos, sample_9_siege_active)
 	EventBus.player_respawned.emit(tent_spawn_pos)
 	return "respawned_at_tent"
 
@@ -639,7 +647,7 @@ func from_dict(data: Dictionary) -> void:
 	current_sector = int(data.get("current_sector", 1))
 	active_camp_clearing = clampi(int(data.get("active_camp_clearing", current_sector)), 1, 5)
 	current_act = int(data.get("current_act", 1))
-	credits = int(data.get("credits", 250))
+	credits = int(data.get("credits", 200))
 	audio_upgrade_tier = int(data.get("audio_upgrade_tier", 0))
 	optics_upgraded = bool(data.get("optics_upgraded", false))
 	suppressor_upgraded = bool(data.get("suppressor_upgraded", false))

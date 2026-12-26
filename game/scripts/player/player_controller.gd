@@ -1013,9 +1013,11 @@ func fire_active_weapon() -> bool:
 		effective_loudness *= 0.55
 	AudioDirector.play_cue(cue_name, global_position, effective_loudness)
 	if effective_loudness >= 0.45 and is_inside_tree():
-		# Emergent Belief Acoustic Stimulus (Q1-A: 1-2 shots = investigate approximate sound; 3+ rapid close shots = hunt; ZERO instant sky-shot GPS lock-on!)
+		# Emergent Belief Acoustic Stimulus + Heat Matrix Split (camp_defense_heat vs island_hunting_heat!)
 		var skind := "gunshot" if profile.category == "firearm" else "melee"
 		IslandBlackboard.emit_acoustic_stimulus(global_position, effective_loudness, skind, get_tree())
+		if profile.category == "firearm":
+			IslandBlackboard.register_world_hazard(global_position, "gunshot", effective_loudness)
 	if viewmodel != null:
 		var cycles_bolt := weapon_id in ["bolt_rifle", "pump_shotgun", "marksman_rifle"]
 		viewmodel.trigger_fire_fx(profile.recoil_kick, profile.category == "melee", effective_loudness < 0.38, cycles_bolt)
@@ -1088,6 +1090,12 @@ func fire_active_weapon() -> bool:
 				collider.receive_non_lethal_disruptor(profile.disruptor_tool_id, global_position)
 		if viewmodel != null and profile.category == "firearm" and _p < 3:
 			viewmodel.spawn_bullet_tracer(world_p, tracer_end)
+			if _p == 0 and world_p is PelagusIslandBuilder and (world_p as PelagusIslandBuilder).foliage_streamer != null:
+				var fs_b := (world_p as PelagusIslandBuilder).foliage_streamer
+				var brush_probe := origin + dir * minf(9.5, origin.distance_to(tracer_end) * 0.65)
+				if fs_b.is_in_dense_brush_cover(brush_probe):
+					viewmodel.spawn_leaf_shred_burst(world_p, brush_probe)
+					fs_b.register_blast_wake(brush_probe, 1.95)
 	return true
 
 
@@ -1449,73 +1457,10 @@ func _on_player_died(force_final_failure: bool = false) -> void:
 		loadout.add_item("gauze")
 		loadout.equip_slot("primary")
 
-		# RV-28 + RV-31: New-mercenary KIA respawn grace, wary paranoia memory, & Tent camper pushback
+		# RV-28 + RV-31: GameState.handle_player_death() already executed IslandBlackboard.on_new_mercenary_respawn()
+		# BEFORE EventBus.player_respawned emitted! Set new-mercenary KIA grace & blackout fade.
 		respawn_grace_sec = 8.0
 		_kia_blackout_sec = 2.5
-		IslandBlackboard.on_new_mercenary_respawn(camp_spawn_pos, global_position, GameState.sample_9_siege_active)
-		if not GameState.sample_9_siege_active and is_inside_tree():
-			for n: Node in get_tree().get_nodes_in_group("primates"):
-				if n is PrimateAgent:
-					var ape := n as PrimateAgent
-					if ape.is_passive_wounded or ape.is_raid_captain or ape.state == PrimateAgent.AIState.DEAD:
-						continue
-					if ape.state in [
-						PrimateAgent.AIState.COMBAT_TACTICAL,
-						PrimateAgent.AIState.DRAGGING_PLAYER,
-						PrimateAgent.AIState.APPROACHING_STEAL_ITEM,
-						PrimateAgent.AIState.STEAL_AND_BACKFIRE,
-						PrimateAgent.AIState.SILENT_RAID_CAMP,
-					]:
-						ape.state = PrimateAgent.AIState.PATROL_NATURAL
-					ape._dragged_player = null
-					ape.bluff_charge_testing = false
-					ape.detection_meter = 0.0
-					ape.alerted_by_courier = false
-					ape.mate_grief_active = false
-					var horiz_d := Vector2(ape.global_position.x - camp_spawn_pos.x, ape.global_position.z - camp_spawn_pos.z).length()
-					if horiz_d < 55.0:
-						var away_2d := Vector2(ape.global_position.x - camp_spawn_pos.x, ape.global_position.z - camp_spawn_pos.z)
-						if away_2d.length_squared() < 0.01:
-							var fallback_ang := float(ape.get_instance_id() % 360) * 0.017453
-							away_2d = Vector2(cos(fallback_ang), sin(fallback_ang))
-						away_2d = away_2d.normalized()
-						var reloc_pos := Vector3(camp_spawn_pos.x + away_2d.x * 68.0, camp_spawn_pos.y, camp_spawn_pos.z + away_2d.y * 68.0)
-						var found_dry := false
-						var base_ang := atan2(away_2d.y, away_2d.x)
-						for ring_r: float in [64.0, 74.0, 82.0, 58.0, 85.0]:
-							for step_i: int in range(16):
-								var ang := base_ang + (float(step_i) / 16.0) * TAU
-								var cx := camp_spawn_pos.x + cos(ang) * ring_r
-								var cz := camp_spawn_pos.z + sin(ang) * ring_r
-								if Vector2(cx, cz).length() > 415.0:
-									continue
-								if get_tree().current_scene is PelagusIslandBuilder:
-									if PelagusIslandBuilder.get_water_depth_at(cx, cz) < 0.45:
-										reloc_pos = Vector3(cx, PelagusIslandBuilder.sample_height(cx, cz) + 0.15, cz)
-										found_dry = true
-										break
-								else:
-									reloc_pos = Vector3(cx, camp_spawn_pos.y, cz)
-									found_dry = true
-									break
-							if found_dry:
-								break
-						if not found_dry:
-							var flat_c := Vector2(reloc_pos.x, reloc_pos.z)
-							if flat_c.length() > 415.0:
-								flat_c = flat_c.normalized() * 415.0
-							reloc_pos.x = flat_c.x
-							reloc_pos.z = flat_c.y
-							if get_tree().current_scene is PelagusIslandBuilder:
-								reloc_pos.y = PelagusIslandBuilder.sample_height(reloc_pos.x, reloc_pos.z) + 0.15
-						ape.global_position = reloc_pos
-						ape.velocity = Vector3.ZERO
-						ape.is_on_canopy = false
-						ape._canopy_climbing_trunk = false
-						ape._canopy_path = PackedVector3Array()
-						if Vector2(ape.nest_position.x - camp_spawn_pos.x, ape.nest_position.z - camp_spawn_pos.z).length() < 55.0:
-							ape.nest_position = reloc_pos
-					ape._patrol_target = ape.nest_position
 
 		global_position = camp_spawn_pos
 		velocity = Vector3.ZERO

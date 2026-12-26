@@ -147,11 +147,11 @@ func _draw_map_contents(ctrl: Control) -> void:
 	ctrl.draw_line(bridge_s, bridge_n, ink_col, 2.5)
 
 	if font != null:
-		ctrl.draw_string(font, _world_to_map(-70.0, 465.0, sz), "S1 COASTAL BAMBOO", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink_col)
-		ctrl.draw_string(font, marsh_pt + Vector2(-130, -48), "S2 MARSH RUINS", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink_col)
-		ctrl.draw_string(font, _world_to_map(125.0, 85.0, sz), "S3 DEEP JUNGLE & CAVES", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink_col)
-		ctrl.draw_string(font, _world_to_map(-340.0, -175.0, sz), "S4 HIGHLAND CRAGS", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink_col)
-		ctrl.draw_string(font, cald_pt + Vector2(44, -18), "S5 VOLCANIC CALDERA", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink_col)
+		ctrl.draw_string(font, _world_to_map(-78.0, 472.0, sz), "S1 COASTAL BAMBOO", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink_col)
+		ctrl.draw_string(font, marsh_pt + Vector2(-134, -56), "S2 MARSH RUINS", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink_col)
+		ctrl.draw_string(font, _world_to_map(135.0, 128.0, sz), "S3 DEEP JUNGLE & CAVES", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink_col)
+		ctrl.draw_string(font, _world_to_map(-348.0, -175.0, sz), "S4 HIGHLAND CRAGS", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink_col)
+		ctrl.draw_string(font, cald_pt + Vector2(46, -28), "S5 VOLCANIC CALDERA", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink_col)
 
 	# Draw all 5 Clearing Nodes + Active Camp Pin
 	for spec: Dictionary in PelagusIslandBuilder.CLEARING_SPECS:
@@ -198,18 +198,18 @@ func _draw_map_contents(ctrl: Control) -> void:
 				var hpt := _world_to_map(wx, wz, sz)
 				ctrl.draw_circle(hpt, 28.0, Color(0.98, 0.52, 0.12, clampf(p_val * 0.42, 0.08, 0.38)))
 
-		# 2) Triangulated Unsecured Alpha Territory Zones
+		# 2) Triangulated Unsecured Alpha Territory Zones (de-overlapped cleanly across all 5 sectors!)
 		var alpha_label_layout: Dictionary = {
-			"siamang": {"tag": "SIAMANG", "off": Vector2(-62, 4)},
-			"white_cheeked_gibbon": {"tag": "GIBBON", "off": Vector2(20, 4)},
-			"bornean_orangutan": {"tag": "BORNEAN", "off": Vector2(-64, -16)},
-			"sumatran_orangutan": {"tag": "SUMATRAN", "off": Vector2(18, -16)},
-			"bonobo": {"tag": "BONOBO", "off": Vector2(-62, 16)},
-			"common_chimpanzee": {"tag": "CHIMP", "off": Vector2(-52, -16)},
-			"western_chimpanzee": {"tag": "W.CHIMP", "off": Vector2(20, -8)},
-			"tapanuli_orangutan": {"tag": "TAPANULI", "off": Vector2(20, 14)},
-			"western_lowland_gorilla": {"tag": "W.GORILLA", "off": Vector2(-76, -14)},
-			"eastern_mountain_gorilla": {"tag": "MT.GORILLA", "off": Vector2(-88, 6)},
+			"siamang": {"tag": "SIAMANG", "off": Vector2(-64, 6)},
+			"white_cheeked_gibbon": {"tag": "GIBBON", "off": Vector2(20, 6)},
+			"bornean_orangutan": {"tag": "BORNEAN", "off": Vector2(-72, -18)},
+			"sumatran_orangutan": {"tag": "SUMATRAN", "off": Vector2(20, -22)},
+			"bonobo": {"tag": "BONOBO", "off": Vector2(-64, 24)},
+			"common_chimpanzee": {"tag": "CHIMP", "off": Vector2(-56, -22)},
+			"western_chimpanzee": {"tag": "W.CHIMP", "off": Vector2(22, -10)},
+			"tapanuli_orangutan": {"tag": "TAPANULI", "off": Vector2(22, 16)},
+			"western_lowland_gorilla": {"tag": "W.GORILLA", "off": Vector2(-80, -16)},
+			"eastern_mountain_gorilla": {"tag": "MT.GORILLA", "off": Vector2(-94, -4)},
 		}
 		for sp_id: String in DynamicWildlifeDirector.ALPHA_LAIR_ANCHORS.keys():
 			if not GameState.has_secured_species_sample(sp_id):

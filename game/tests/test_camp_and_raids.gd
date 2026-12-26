@@ -90,6 +90,7 @@ func _test_tent_reinforcement_and_supply_pod_heat(game_state: Node, blackboard: 
 	camp.receive_tent_damage(50.0, true)
 	assert_approx(camp.tent_hp, 130.0, 0.1, "Unreinforced canvas tent takes full spear damage")
 
+	game_state.add_credits(40) # Locked start $200 + 1 standard kill ($40) = $240 >= $220 Tier 1 Tent Reinforcement
 	assert_true(camp.reinforce_tent(), "Spending $220 reinforces tent with scrap plating")
 	camp.receive_tent_damage(50.0, true)
 	assert_approx(camp.tent_hp, 170.0, 0.1, "Reinforced scrap plating reduces canvas spear stab by 80%")

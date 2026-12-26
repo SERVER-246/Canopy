@@ -64,6 +64,36 @@ var _current_bg_color: Color = Color(0.14, 0.24, 0.22)
 var _marsh_area: Area3D = null
 var _shared_mats: Dictionary = {}
 
+# Tactile Stylized-PBR Material Library, Living Air & Immersion Systems (Stage 1B Full-Island Rollout)
+var _cam_attrs: CameraAttributesPractical = null
+var _refl_probe: ReflectionProbe = null
+var _terrain_pbr_mat: ShaderMaterial = null
+var _marsh_water_mat: ShaderMaterial = null
+var _ruin_concrete_mat: ShaderMaterial = null
+var _ruin_rebar_mat: ShaderMaterial = null
+var _basalt_rock_mat: ShaderMaterial = null
+var _bark_pbr_mat: ShaderMaterial = null
+var _tent_cloth_mat: ShaderMaterial = null
+var _canopy_leaf_mat: ShaderMaterial = null
+var _liana_vine_mat: ShaderMaterial = null
+var _vm_pole_mat: ShaderMaterial = null
+var _pollen_particles: CPUParticles3D = null
+var _steam_particles: CPUParticles3D = null
+var _ash_particles: CPUParticles3D = null
+var _leaf_shower_particles: CPUParticles3D = null
+var _sanctuary_sunbeam: MeshInstance3D = null
+var _current_fog_begin: float = 34.0
+var _current_fog_end: float = 165.0
+var _trail_ecology_sites: Array[Dictionary] = []
+var _trail_ecology_timer: float = 0.0
+var _act3_gated_props: Array[Node3D] = []
+
+var _golden_capture_dir: String = ""
+var _golden_capture_active: bool = false
+var _golden_capture_step: int = 0
+var _golden_capture_wait: int = 0
+var _golden_cam: Camera3D = null
+
 
 func _get_shared_mat(col: Color, rough: float = 0.88) -> StandardMaterial3D:
 	var key := "%s_%.2f" % [col.to_html(), rough]
@@ -192,24 +222,33 @@ static func get_water_depth_at(x: float, z: float) -> float:
 
 
 func _ready() -> void:
+	_parse_golden_capture_cli()
 	active_clearing_sector = clampi(GameState.active_camp_clearing, 1, 5)
 	GameState.current_sector = active_clearing_sector
+	_init_island_pbr_materials()
 	_build_environment_and_lighting()
 	_build_seamless_terrain()
 	_build_perimeter_waters()
 	_build_dense_jungle_multimeshes_and_canopy()
 	_build_biome_landmarks()
+	_build_ecological_trail_storytelling()
 	_build_clearing_nodes_and_forward_camp()
 	_spawn_player()
 	_step_obstacle_collider_streaming(0.35)
 	_spawn_all_island_primates()
 	_setup_directors_and_hud()
+	_sync_act3_spoiler_gate()
 
 	# Act III Sanitation Squad deploys ONLY after Sample #10 triggers Protocol Clean Sweep
 	if GameState.tier4_arsenal_unlocked:
 		_spawn_sanitation_squad()
+		_trigger_broken_hope_sanctuary_state()
 	else:
 		EventBus.tier4_arsenal_dropped.connect(_on_tier4_arsenal_dropped)
+
+	if _golden_capture_active:
+		_begin_golden_capture_mode()
+		return
 
 	if GameState.get_total_secured_sample_count() == 0 and GameState.active_camp_clearing == 1 and GameState.read_field_logs.is_empty():
 		EventBus.radio_voice_line.emit(
@@ -222,10 +261,20 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	_update_biome_atmosphere_and_region(delta)
 	_step_obstacle_collider_streaming(delta)
+	_trail_ecology_timer += delta
+	if _trail_ecology_timer >= 1.25:
+		_trail_ecology_timer = 0.0
+		_update_ecological_trail_props()
+		_sync_act3_spoiler_gate()
 	_hibernation_timer += delta
 	if _hibernation_timer >= 0.45:
 		_hibernation_timer = 0.0
 		_update_primate_distance_streaming()
+
+
+func _process(_delta: float) -> void:
+	if _golden_capture_active:
+		_step_golden_capture_frames()
 
 
 func _update_biome_atmosphere_and_region(delta: float) -> void:
@@ -264,8 +313,10 @@ func _update_biome_atmosphere_and_region(delta: float) -> void:
 		var in_marsh_basin: bool = Vector2(p.x + 225.0, p.z - 75.0).length() < 120.0 and p.y < MARSH_WATER_Y + 0.12
 		player.in_marsh_water = in_marsh_basin
 
-		# Smooth fog & sky color blending by biome (Q14-C clear close/mid-range contrast!)
+		# Smooth depth-delayed fog & sky color blending by biome (0-34m razor-sharp contrast — zero milky foreground wash!)
 		var fog_targets: Dictionary = {1: 0.0020, 2: 0.0072, 3: 0.0110, 4: 0.0175, 5: 0.048}
+		var fog_begin_targets: Dictionary = {1: 36.0, 2: 30.0, 3: 30.0, 4: 22.0, 5: 12.0}
+		var fog_end_targets: Dictionary = {1: 185.0, 2: 138.0, 3: 126.0, 4: 96.0, 5: 56.0}
 		var sky_targets: Dictionary = {
 			1: Color(0.18, 0.30, 0.27),
 			2: Color(0.11, 0.19, 0.17),
@@ -276,6 +327,8 @@ func _update_biome_atmosphere_and_region(delta: float) -> void:
 		var target_fog: float = float(fog_targets.get(region, 0.005))
 		var target_sky: Color = sky_targets.get(region, Color(0.12, 0.2, 0.18))
 		_current_fog_density = lerpf(_current_fog_density, target_fog, clampf(delta * 1.4, 0.0, 1.0))
+		_current_fog_begin = lerpf(_current_fog_begin, float(fog_begin_targets.get(region, 32.0)), clampf(delta * 1.4, 0.0, 1.0))
+		_current_fog_end = lerpf(_current_fog_end, float(fog_end_targets.get(region, 140.0)), clampf(delta * 1.4, 0.0, 1.0))
 		_current_bg_color = _current_bg_color.lerp(target_sky, clampf(delta * 1.4, 0.0, 1.0))
 
 	var is_blood_moon := (moon_id == GameState.MOON_PHASE_BLOOD)
@@ -321,15 +374,19 @@ func _update_biome_atmosphere_and_region(delta: float) -> void:
 	if world_env != null and world_env.environment != null:
 		var fog_off: bool = spectator_inspector != null and spectator_inspector.fog_suppressed
 		var rain_fog: float = weather_controller.get_visibility_fog_bonus() if weather_controller != null else 0.0
-		var night_amb: float = clampf(0.11 * moon_mult, 0.04, 0.22)
-		world_env.environment.ambient_light_energy = lerpf(night_amb, 0.66, day_f)
+		var rain_amt: float = weather_controller.rain_intensity if weather_controller != null else 0.0
+		var night_amb: float = clampf(0.13 * moon_mult, 0.06, 0.25)
+		world_env.environment.ambient_light_energy = lerpf(night_amb, 0.62, day_f)
 		world_env.environment.fog_enabled = not fog_off
 		world_env.environment.volumetric_fog_enabled = (not fog_off) and not DisplayServer.get_name().to_lower().contains("headless")
 		var night_fog_col := Color(0.09, 0.03, 0.03) if is_blood_moon else Color(0.025, 0.035, 0.05)
 		var day_fog_col := _current_bg_color.lightened(0.24).lerp(Color(0.62, 0.42, 0.26), twi_f * 0.40)
 		world_env.environment.fog_light_color = night_fog_col.lerp(day_fog_col, day_f)
-		world_env.environment.fog_density = 0.0 if fog_off else lerpf(_current_fog_density, _current_fog_density * 1.15, dark_f) + rain_fog
-		world_env.environment.volumetric_fog_density = 0.0 if fog_off else clampf((_current_fog_density + rain_fog) * 1.20, 0.003, 0.048)
+		world_env.environment.fog_depth_begin = maxf(10.0, _current_fog_begin * lerpf(1.0, 0.68, rain_amt) * lerpf(1.0, 0.78, dark_f))
+		world_env.environment.fog_depth_end = maxf(38.0, _current_fog_end * lerpf(1.0, 0.72, rain_amt))
+		world_env.environment.volumetric_fog_density = 0.0 if fog_off else clampf((_current_fog_density + rain_fog) * 0.85, 0.0025, 0.032)
+
+	_sync_island_pbr_uniforms_and_air(day_f, rain_intensity_now())
 
 
 func _update_primate_distance_streaming() -> void:
@@ -380,28 +437,57 @@ func _build_environment_and_lighting() -> void:
 
 	var is_headless := DisplayServer.get_name().to_lower().contains("headless")
 	env.ssao_enabled = not is_headless
-	env.ssao_radius = 1.35
-	env.ssao_intensity = 1.85
+	env.ssao_radius = 1.25
+	env.ssao_intensity = 2.35
+	env.ssil_enabled = not is_headless
+	env.ssil_radius = 3.4
+	env.ssil_intensity = 1.10
 	env.glow_enabled = not is_headless
-	env.glow_intensity = 0.42
-	env.glow_bloom = 0.06
+	env.glow_intensity = 0.36
+	env.glow_bloom = 0.04
 
+	# Depth-Delayed Atmospheric Fog (`0-34m` razor-sharp foreground contrast — zero milky fog wash!)
 	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = _current_bg_color.lightened(0.22)
-	env.fog_density = _current_fog_density
-	env.fog_aerial_perspective = 0.45
+	env.fog_depth_begin = 34.0
+	env.fog_depth_end = 175.0
+	env.fog_depth_curve = 1.25
+	env.fog_aerial_perspective = 0.42
 	env.volumetric_fog_enabled = not is_headless
-	env.volumetric_fog_density = 0.0085
+	env.volumetric_fog_density = 0.0048
 	env.volumetric_fog_anisotropy = 0.58
 	env.volumetric_fog_length = 130.0
 	world_env.environment = env
+
+	# ~0.5s Cave-to-Sun Portal Auto-Exposure Adaptation (`CameraAttributesPractical`)
+	if not is_headless:
+		_cam_attrs = CameraAttributesPractical.new()
+		_cam_attrs.auto_exposure_enabled = true
+		_cam_attrs.auto_exposure_speed = 2.2
+		_cam_attrs.auto_exposure_min_sensitivity = 45.0
+		_cam_attrs.auto_exposure_max_sensitivity = 680.0
+		_cam_attrs.auto_exposure_scale = 0.30
+		world_env.camera_attributes = _cam_attrs
+
 	add_child(world_env)
+
+	if not is_headless:
+		_refl_probe = ReflectionProbe.new()
+		_refl_probe.name = "IslandReflectionProbe"
+		_refl_probe.size = Vector3(1300.0, 180.0, 1300.0)
+		_refl_probe.position = Vector3(0.0, 32.0, 0.0)
+		_refl_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+		_refl_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
+		_refl_probe.intensity = 0.62
+		add_child(_refl_probe)
+		_build_living_air_particles()
 
 	sun_light = DirectionalLight3D.new()
 	sun_light.rotation_degrees = Vector3(-48.0, 28.0, 0.0)
 	sun_light.shadow_enabled = true
-	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun_light.directional_shadow_max_distance = 78.0
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun_light.directional_shadow_max_distance = 115.0
 	add_child(sun_light)
 
 	# 6-I Visible Lunar Sphere in Night Sky reflecting Waxing / Full / Waning / New / Blood Moon Phases (RV-19: fog-free + craters + halo)
@@ -496,13 +582,13 @@ func _build_seamless_terrain() -> void:
 	st.generate_normals()
 	var terrain_mesh: ArrayMesh = st.commit()
 
-	if DisplayServer.get_name().to_lower().contains("headless"):
+	if DisplayServer.get_name().to_lower().contains("headless") or _terrain_pbr_mat == null:
 		var mat := StandardMaterial3D.new()
 		mat.vertex_color_use_as_albedo = true
 		mat.roughness = 0.92
 		terrain_mesh.surface_set_material(0, mat)
 	else:
-		terrain_mesh.surface_set_material(0, _make_terrain_microlayer_material())
+		terrain_mesh.surface_set_material(0, _terrain_pbr_mat)
 
 	var terrain_body := StaticBody3D.new()
 	terrain_body.name = "PelagusTerrain"
@@ -578,6 +664,11 @@ func _build_dense_jungle_multimeshes_and_canopy() -> void:
 	var canopy_idx_counter: int = 0
 	var grove_rng := RandomNumberGenerator.new()
 	grove_rng.seed = 20261201
+	var is_headless := DisplayServer.get_name().to_lower().contains("headless")
+	var buttress_tree_packed: PackedScene = load("res://assets/models/lookdev/emergent_buttress_tree.glb") as PackedScene if (not is_headless and ResourceLoader.exists("res://assets/models/lookdev/emergent_buttress_tree.glb")) else null
+	var charred_spire_packed: PackedScene = load("res://assets/models/island/volcanic_charred_spire.glb") as PackedScene if (not is_headless and ResourceLoader.exists("res://assets/models/island/volcanic_charred_spire.glb")) else null
+	var canopy_node_positions: Array[Vector3] = []
+
 	for i: int in range(hero_coords.size()):
 		var base_pt := hero_coords[i]
 		var is_caldera: bool = base_pt.y <= -320.0
@@ -589,48 +680,85 @@ func _build_dense_jungle_multimeshes_and_canopy() -> void:
 				continue
 			var y: float = sample_height(pt.x, pt.y)
 			var height: float = 6.8 if is_caldera else grove_rng.randf_range(12.2, 16.4)
-			var trunk_col := Color(0.16, 0.15, 0.18) if is_caldera else Color(0.24, 0.16, 0.10)
-			var crown_col := Color(0.22, 0.21, 0.24) if is_caldera else Color(0.10, 0.29, 0.12)
 
 			var tree := StaticBody3D.new()
 			tree.position = Vector3(pt.x, y, pt.y)
-			# Organic tapered cylindrical trunk + splayed root buttress + diverging limbs & multi-lobed canopy!
-			tree.add_child(_make_colored_cylinder(0.46, 0.88, height, trunk_col, Vector3(0.0, height * 0.5, 0.0)))
-			tree.add_child(_make_colored_cylinder(0.88, 1.40, 1.5, trunk_col.darkened(0.12), Vector3(0.0, 0.65, 0.0)))
-			if is_caldera:
-				tree.add_child(_make_colored_cylinder(0.18, 0.34, 3.2, trunk_col, Vector3(0.8, height - 0.6, 0.6)))
-				tree.get_child(tree.get_child_count() - 1).rotation_degrees = Vector3(18.0, 0.0, -24.0)
-				tree.add_child(_make_colored_sphere(Vector3(1.8, 2.5, 1.8), crown_col, Vector3(0.0, height + 0.5, 0.0), 6, 4))
-				tree.add_child(_make_colored_sphere(Vector3(1.3, 1.6, 1.3), crown_col.darkened(0.1), Vector3(1.1, height + 0.2, 0.8), 6, 4))
+			if is_caldera and charred_spire_packed != null:
+				var sp_inst := charred_spire_packed.instantiate() as Node3D
+				sp_inst.rotation.y = grove_rng.randf() * TAU
+				var sp_s := grove_rng.randf_range(0.88, 1.18)
+				sp_inst.scale = Vector3(sp_s, sp_s, sp_s)
+				tree.add_child(sp_inst)
+				_apply_glb_mats_and_col(sp_inst, {"*": _basalt_rock_mat if _basalt_rock_mat != null else _bark_pbr_mat}, false)
+			elif not is_caldera and buttress_tree_packed != null:
+				var tr_inst := buttress_tree_packed.instantiate() as Node3D
+				tr_inst.rotation.y = grove_rng.randf() * TAU
+				var h_ratio := height / 14.5
+				var w_ratio := grove_rng.randf_range(0.88, 1.16)
+				tr_inst.scale = Vector3(w_ratio, h_ratio, w_ratio)
+				tree.add_child(tr_inst)
+				_apply_glb_mats_and_col(tr_inst, {"leaf": _canopy_leaf_mat, "*": _bark_pbr_mat}, false)
 			else:
-				var limb_specs: Array = [
-					[Vector3(1.35, height - 0.9, 0.85), Vector3(24.0, 0.0, -34.0), Vector3(2.8, 1.7, 2.8), crown_col.lightened(0.08), Vector3(2.3, height + 0.3, 1.5)],
-					[Vector3(-1.25, height - 1.1, -0.95), Vector3(-22.0, 0.0, 32.0), Vector3(2.7, 1.6, 2.7), crown_col.darkened(0.08), Vector3(-2.1, height - 0.1, -1.6)],
-					[Vector3(0.85, height - 1.0, -1.25), Vector3(-30.0, 0.0, -20.0), Vector3(2.5, 1.5, 2.5), crown_col, Vector3(1.4, height + 0.1, -2.0)],
-					[Vector3(-0.95, height - 0.8, 1.25), Vector3(28.0, 0.0, 22.0), Vector3(2.4, 1.5, 2.4), crown_col.lightened(0.04), Vector3(-1.6, height + 0.2, 2.0)],
-				]
-				for ls: Array in limb_specs:
-					var limb := _make_colored_cylinder(0.14, 0.28, 3.4, trunk_col, ls[0])
-					limb.rotation_degrees = ls[1]
-					tree.add_child(limb)
-					var lobe := _make_colored_sphere(ls[2], ls[3], ls[4], 7, 4)
-					lobe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					tree.add_child(lobe)
-				var top_lobe := _make_colored_sphere(Vector3(3.4, 2.1, 3.4), crown_col, Vector3(0.0, height + 1.0, 0.0), 7, 4)
-				top_lobe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				tree.add_child(top_lobe)
+				var trunk_col := Color(0.16, 0.15, 0.18) if is_caldera else Color(0.24, 0.16, 0.10)
+				tree.add_child(_make_colored_cylinder(0.46, 0.88, height, trunk_col, Vector3(0.0, height * 0.5, 0.0)))
 			if sub == 0 or height >= 6.0:
-				tree.add_child(_make_cylinder_collider(0.68 if sub == 0 else 0.45, height, Vector3(0.0, height * 0.5, 0.0)))
+				tree.add_child(_make_cylinder_collider(0.72 if sub == 0 else 0.48, height * 0.85, Vector3(0.0, height * 0.42, 0.0)))
 			add_child(tree)
 
+			var marker_pos := Vector3(pt.x, y + height - 0.8, pt.y)
 			var marker := Marker3D.new()
 			marker.name = "CanopyNode_%d" % canopy_idx_counter
 			canopy_idx_counter += 1
-			marker.position = Vector3(pt.x, y + height - 0.8, pt.y)
+			marker.position = marker_pos
 			canopy_graph.add_child(marker)
+			if not is_caldera:
+				canopy_node_positions.append(marker_pos)
 
 	# Fixes Flaw A7: Realistic <= 18.0m branch-to-branch canopy leap links (zero 58m empty-sky floating!)
 	canopy_graph.rebuild_from_children(18.0)
+
+	# Overhead +14m Horizontal Bough Highways & Hanging ALPHA_SCISSOR Liana Curtains along linked CanopyGraph nodes!
+	if not is_headless and _bark_pbr_mat != null:
+		var bough_root := Node3D.new()
+		bough_root.name = "CanopyBoughHighways"
+		add_child(bough_root)
+		var linked_boughs: int = 0
+		for bi_a: int in range(canopy_node_positions.size()):
+			if linked_boughs >= 46:
+				break
+			var pa: Vector3 = canopy_node_positions[bi_a]
+			for bi_b: int in range(bi_a + 1, canopy_node_positions.size()):
+				var pb: Vector3 = canopy_node_positions[bi_b]
+				var d_ab := pa.distance_to(pb)
+				if d_ab >= 9.5 and d_ab <= 17.8:
+					linked_boughs += 1
+					var mid_ab := (pa + pb) * 0.5
+					var b_mi := MeshInstance3D.new()
+					var b_cyl := CylinderMesh.new()
+					b_cyl.top_radius = 0.20
+					b_cyl.bottom_radius = 0.28
+					b_cyl.height = d_ab
+					b_cyl.radial_segments = 8
+					b_mi.mesh = b_cyl
+					b_mi.material_override = _bark_pbr_mat
+					b_mi.visibility_range_end = 155.0
+					bough_root.add_child(b_mi)
+					b_mi.global_position = mid_ab
+					var dir_ab := (pb - pa).normalized()
+					var r_axis := Vector3.UP.cross(dir_ab)
+					if r_axis.length() > 0.001:
+						b_mi.rotate(r_axis.normalized(), acos(clampf(Vector3.UP.dot(dir_ab), -1.0, 1.0)))
+					if _liana_vine_mat != null and (linked_boughs % 2 == 0):
+						var vcard := MeshInstance3D.new()
+						var vq := QuadMesh.new()
+						vq.size = Vector2(1.5, 5.8)
+						vcard.mesh = vq
+						vcard.material_override = _liana_vine_mat
+						vcard.position = mid_ab - Vector3(0.0, 2.9, 0.0)
+						vcard.rotation.y = float(linked_boughs) * 0.7
+						vcard.visibility_range_end = 120.0
+						bough_root.add_child(vcard)
+					break
 
 	# 2) Dense Clustered Rainforest MultiMesh Flora (~4,400 trunks, interlocking crowns, bamboo thickets, liana vines & boulders!)
 	var rng := RandomNumberGenerator.new()
@@ -707,12 +835,21 @@ func _build_dense_jungle_multimeshes_and_canopy() -> void:
 			rock_transforms.append(Transform3D(Basis(Vector3.UP, rot_y).scaled(Vector3(rs, rs * 0.75, rs)), Vector3(x, y + rs * 0.25, z)))
 			_register_obstacle_collider(Vector3(x, y + rs * 0.25, z), rs * 0.45, rs * 0.7, true)
 
-	_spawn_multimesh("JungleTrunksMM", _make_unit_tapered_cylinder_mesh(Color(0.24, 0.16, 0.10)), trunk_transforms)
-	_spawn_multimesh("JungleCrownsMM", _make_branched_canopy_crown_mesh(Color(0.11, 0.28, 0.12), Color(0.22, 0.15, 0.09)), crown_transforms)
+	var trunk_mm_mesh: Mesh = _make_unit_tapered_cylinder_mesh(Color(0.24, 0.16, 0.10))
+	if _bark_pbr_mat != null:
+		(trunk_mm_mesh as PrimitiveMesh).material = _bark_pbr_mat
+	var crown_mm_mesh: Mesh = _make_alpha_canopy_cluster_mm_mesh() if _canopy_leaf_mat != null else _make_branched_canopy_crown_mesh(Color(0.11, 0.28, 0.12), Color(0.22, 0.15, 0.09))
+	var vine_mm_mesh: Mesh = _make_alpha_liana_mm_mesh() if _liana_vine_mat != null else _make_unit_tapered_cylinder_mesh(Color(0.17, 0.30, 0.13), 0.85)
+	var rock_mm_mesh: Mesh = _extract_glb_first_mesh("res://assets/models/lookdev/basalt_cliff_boulder.glb", _basalt_rock_mat)
+	if rock_mm_mesh == null:
+		rock_mm_mesh = _make_unit_organic_sphere_mesh(Color(0.20, 0.19, 0.21), 6, 3)
+
+	_spawn_multimesh("JungleTrunksMM", trunk_mm_mesh, trunk_transforms)
+	_spawn_multimesh("JungleCrownsMM", crown_mm_mesh, crown_transforms)
 	_spawn_multimesh("CoastalBambooMM", _make_unit_tapered_cylinder_mesh(Color(0.29, 0.47, 0.16), 0.92), bamboo_transforms)
 	_spawn_multimesh("JungleFernsMM", _make_crossed_fern_frond_mesh(Color(0.14, 0.34, 0.13)), fern_transforms)
-	_spawn_multimesh("HangingVinesMM", _make_unit_tapered_cylinder_mesh(Color(0.17, 0.30, 0.13), 0.85), vine_transforms)
-	_spawn_multimesh("VolcanicBouldersMM", _make_unit_organic_sphere_mesh(Color(0.20, 0.19, 0.21), 6, 3), rock_transforms)
+	_spawn_multimesh("HangingVinesMM", vine_mm_mesh, vine_transforms)
+	_spawn_multimesh("VolcanicBouldersMM", rock_mm_mesh, rock_transforms)
 
 	# 3) Vaultable Fallen Mossy Logs across jungle trails (enables Space Ledge Mantle / Vault — Locked Q5.1B!)
 	for log_i: int in range(55):
@@ -731,6 +868,8 @@ func _build_dense_jungle_multimeshes_and_canopy() -> void:
 		fallen_log.position = Vector3(lx, ly + 0.42, lz)
 		fallen_log.rotation.y = rng.randf() * TAU
 		var log_mi := _make_colored_cylinder(0.36, 0.42, 4.8, Color(0.22, 0.20, 0.12), Vector3.ZERO)
+		if _bark_pbr_mat != null:
+			log_mi.material_override = _bark_pbr_mat
 		log_mi.rotation_degrees.z = 90.0
 		fallen_log.add_child(log_mi)
 		fallen_log.add_child(_make_box_collider(Vector3(4.8, 0.85, 0.82), Vector3.ZERO))
@@ -1027,8 +1166,10 @@ func _spawn_multimesh(node_name: String, mesh: Mesh, transforms: Array[Transform
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = node_name
 	mmi.multimesh = mm
-	if node_name in ["JungleFernsMM", "HangingVinesMM", "CoastalBambooMM", "JungleCrownsMM", "VolcanicBouldersMM"]:
+	if node_name in ["JungleFernsMM", "HangingVinesMM", "CoastalBambooMM", "VolcanicBouldersMM"]:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	elif node_name == "JungleCrownsMM":
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if node_name in ["JungleFernsMM", "HangingVinesMM", "CoastalBambooMM"]:
 		mmi.visibility_range_end = 110.0
 	elif node_name in ["JungleCrownsMM", "JungleTrunksMM"]:
@@ -1040,119 +1181,184 @@ func _spawn_multimesh(node_name: String, mesh: Mesh, transforms: Array[Transform
 
 
 func _build_biome_landmarks() -> void:
-	# --- SECTOR 1: Abandoned Aethelgard Survey Shack (42, y, 330) ---
+	var is_headless := DisplayServer.get_name().to_lower().contains("headless")
+	var pier_mats := {"rebar": _ruin_rebar_mat, "*": _ruin_concrete_mat}
+
+	# --- SECTOR 1: Overgrown Brutalist Aethelgard Survey Bunker (42, y, 330) ---
 	var shack_y := sample_height(42.0, 330.0)
 	var shack := StaticBody3D.new()
 	shack.name = "CoastalSurveyShack"
-	shack.position = Vector3(42.0, shack_y, 330.0)
-	for w: Array in [
-		[Vector3(6.5, 0.25, 5.5), Vector3(0.0, 0.12, 0.0), Color(0.35, 0.26, 0.18)],
-		[Vector3(6.5, 3.0, 0.22), Vector3(0.0, 1.6, -2.65), Color(0.42, 0.36, 0.28)],
-		[Vector3(0.22, 3.0, 5.5), Vector3(-3.15, 1.6, 0.0), Color(0.42, 0.36, 0.28)],
-		[Vector3(0.22, 3.0, 5.5), Vector3(3.15, 1.6, 0.0), Color(0.42, 0.36, 0.28)],
-		[Vector3(7.0, 0.2, 6.0), Vector3(0.0, 3.15, 0.0), Color(0.28, 0.22, 0.18)],
-	]:
-		shack.add_child(_make_colored_box(w[0], w[2], w[1]))
-		shack.add_child(_make_box_collider(w[0], w[1]))
+	shack.position = Vector3(42.0, shack_y - 0.08, 330.0)
+	if not is_headless and ResourceLoader.exists("res://assets/models/island/coastal_survey_bunker.glb"):
+		_instantiate_glb_landmark(shack, "res://assets/models/island/coastal_survey_bunker.glb", Vector3.ZERO, Vector3.ZERO, Vector3.ONE, pier_mats, true)
+		var b_lamp := OmniLight3D.new()
+		b_lamp.position = Vector3(0.4, 2.2, -0.4)
+		b_lamp.light_color = Color(0.98, 0.66, 0.28)
+		b_lamp.light_energy = 1.85
+		b_lamp.omni_range = 8.5
+		shack.add_child(b_lamp)
+		_attach_quarantine_placard(shack, Vector3(2.8, 0.0, 3.6), -18.0, "AETHELGARD BIO-RESOURCES\nSURVEY BUNKER // POST BRAVO")
+	else:
+		for w: Array in [
+			[Vector3(6.5, 0.25, 5.5), Vector3(0.0, 0.12, 0.0), Color(0.35, 0.26, 0.18)],
+			[Vector3(6.5, 3.0, 0.42), Vector3(0.0, 1.6, -2.65), Color(0.42, 0.36, 0.28)],
+			[Vector3(0.42, 3.0, 5.5), Vector3(-3.15, 1.6, 0.0), Color(0.42, 0.36, 0.28)],
+			[Vector3(0.42, 3.0, 5.5), Vector3(3.15, 1.6, 0.0), Color(0.42, 0.36, 0.28)],
+			[Vector3(7.0, 0.36, 6.0), Vector3(0.0, 3.15, 0.0), Color(0.28, 0.22, 0.18)],
+		]:
+			shack.add_child(_make_colored_box(w[0], w[2], w[1]))
+			shack.add_child(_make_box_collider(w[0], w[1]))
 	add_child(shack)
 
-	# --- SECTOR 2: Flooded Murky Marsh Water + Ruined Foundations + 16m Radio Tower ---
+	# --- SECTOR 2: Murky Beer's-Law Marsh Water (Voronoi Rain Ripples) + Collapsed Concrete Viaduct + 16m Containment Watchtower ---
 	var marsh_water := MeshInstance3D.new()
 	marsh_water.name = "MarshFloodWater"
-	var mplane := BoxMesh.new()
-	mplane.size = Vector3(210.0, 0.18, 210.0)
-	var mmat := StandardMaterial3D.new()
-	mmat.albedo_color = Color(0.08, 0.18, 0.13, 0.78)
-	mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mmat.roughness = 0.25
-	mplane.material = mmat
-	marsh_water.mesh = mplane
-	marsh_water.position = Vector3(-225.0, MARSH_WATER_Y, 75.0)
+	if not is_headless and _marsh_water_mat != null:
+		marsh_water.mesh = _build_subdivided_marsh_water_mesh()
+		marsh_water.material_override = _marsh_water_mat
+		marsh_water.position = Vector3(-225.0, MARSH_WATER_Y, 75.0)
+	else:
+		var mplane := BoxMesh.new()
+		mplane.size = Vector3(210.0, 0.18, 210.0)
+		var mmat := StandardMaterial3D.new()
+		mmat.albedo_color = Color(0.08, 0.18, 0.13, 0.78)
+		mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mmat.roughness = 0.25
+		mplane.material = mmat
+		marsh_water.mesh = mplane
+		marsh_water.position = Vector3(-225.0, MARSH_WATER_Y, 75.0)
 	add_child(marsh_water)
 
-	# Ruined concrete marsh foundation pillars
-	for rp: Vector2 in [Vector2(-195, 90), Vector2(-215, 70), Vector2(-255, 85), Vector2(-210, 42)]:
-		var ry := sample_height(rp.x, rp.y)
-		var ruin := StaticBody3D.new()
-		ruin.position = Vector3(rp.x, ry, rp.y)
-		ruin.add_child(_make_colored_box(Vector3(3.6, 2.8, 0.7), Color(0.38, 0.40, 0.36), Vector3(0, 1.4, 0)))
-		ruin.add_child(_make_box_collider(Vector3(3.6, 2.8, 0.7), Vector3(0, 1.4, 0)))
-		add_child(ruin)
+	# Landmark #1: Collapsed Brutalist Concrete Research Viaduct / Dam spanning Sector 2 Marsh!
+	var viaduct_root := Node3D.new()
+	viaduct_root.name = "CollapsedMarshViaduct"
+	add_child(viaduct_root)
+	if not is_headless and ResourceLoader.exists("res://assets/models/lookdev/viaduct_fractured_pier.glb"):
+		var v_piers := [
+			[Vector3(-186.0, sample_height(-186.0, 82.0) - 0.35, 82.0), Vector3(0.0, 0.12, 0.02)],
+			[Vector3(-200.0, sample_height(-200.0, 80.5) - 0.35, 80.5), Vector3(0.0, -0.05, -0.02)],
+			[Vector3(-216.0, sample_height(-216.0, 79.0) - 0.35, 79.0), Vector3(0.0, 0.08, 0.03)],
+			[Vector3(-231.0, sample_height(-231.0, 78.0) - 0.35, 78.0), Vector3(0.0, -0.10, -0.02)],
+		]
+		for vp_spec: Array in v_piers:
+			_instantiate_glb_landmark(viaduct_root, "res://assets/models/lookdev/viaduct_fractured_pier.glb", vp_spec[0], vp_spec[1], Vector3(1.15, 1.15, 1.15), pier_mats, true)
+		var v_girders := [
+			[Vector3(-190.5, MARSH_WATER_Y + 6.9, 81.2), Vector3(0.0, 0.08, -0.05)],
+			[Vector3(-204.2, MARSH_WATER_Y + 6.8, 79.8), Vector3(0.0, PI + 0.06, 0.06)],
+			[Vector3(-221.5, MARSH_WATER_Y + 6.6, 78.6), Vector3(0.0, 0.05, -0.08)],
+		]
+		for vg_spec: Array in v_girders:
+			_instantiate_glb_landmark(viaduct_root, "res://assets/models/lookdev/viaduct_broken_girder.glb", vg_spec[0], vg_spec[1], Vector3(1.15, 1.15, 1.15), pier_mats, true)
+	else:
+		for rp: Vector2 in [Vector2(-195, 90), Vector2(-215, 70), Vector2(-255, 85), Vector2(-210, 42)]:
+			var ry := sample_height(rp.x, rp.y)
+			var ruin := StaticBody3D.new()
+			ruin.position = Vector3(rp.x, ry, rp.y)
+			ruin.add_child(_make_colored_box(Vector3(3.6, 2.8, 0.7), Color(0.38, 0.40, 0.36), Vector3(0, 1.4, 0)))
+			ruin.add_child(_make_box_collider(Vector3(3.6, 2.8, 0.7), Vector3(0, 1.4, 0)))
+			viaduct_root.add_child(ruin)
 
-	# Climbable 16m Ruined Radio Tower at (-240, y, 55) — Bornean Orangutan Alpha nest!
+	# Landmark #2: Climbable 16m Cross-Braced Steel Containment Watchtower at (-240, y, 55) — Bornean Orangutan Alpha nest!
 	var tw_y := sample_height(-240.0, 55.0)
 	var tower := StaticBody3D.new()
 	tower.name = "MarshRuinedRadioTower"
 	tower.position = Vector3(-240.0, tw_y, 55.0)
+	if not is_headless and ResourceLoader.exists("res://assets/models/island/marsh_containment_watchtower.glb"):
+		_instantiate_glb_landmark(tower, "res://assets/models/island/marsh_containment_watchtower.glb", Vector3.ZERO, Vector3.ZERO, Vector3.ONE, pier_mats, false)
 	var steel := Color(0.36, 0.22, 0.16)
 	for leg: Vector3 in [Vector3(-2.0, 8.0, -2.0), Vector3(2.0, 8.0, -2.0), Vector3(-2.0, 8.0, 2.0), Vector3(2.0, 8.0, 2.0)]:
-		tower.add_child(_make_colored_box(Vector3(0.45, 16.0, 0.45), steel, leg))
+		if is_headless:
+			tower.add_child(_make_colored_box(Vector3(0.45, 16.0, 0.45), steel, leg))
 		tower.add_child(_make_box_collider(Vector3(0.45, 16.0, 0.45), leg))
-	# RV-01 / O2 + Q17-A: Connected 4-face counter-clockwise wrap-around steel staircase + 28 decorative ladder rungs onto +14m deck!
-	tower.add_child(_make_colored_box(Vector3(6.0, 0.35, 6.0), Color(0.32, 0.30, 0.28), Vector3(0, 14.0, 0)))
-	tower.add_child(_make_box_collider(Vector3(6.0, 0.35, 6.0), Vector3(0, 14.0, 0)))
+	# Connected 4-face counter-clockwise wrap-around steel staircase + +14m deck colliders!
+	if is_headless:
+		tower.add_child(_make_colored_box(Vector3(6.0, 0.38, 6.0), Color(0.32, 0.30, 0.28), Vector3(0, 14.0, 0)))
+	tower.add_child(_make_box_collider(Vector3(6.2, 0.38, 6.2), Vector3(0, 14.0, 0)))
 	for rung_i: int in range(28):
 		var ry := 0.5 + float(rung_i) * 0.49
-		tower.add_child(_make_colored_box(Vector3(0.95, 0.08, 0.08), Color(0.45, 0.30, 0.22), Vector3(0.0, ry, 2.15)))
+		var r_box := _make_colored_box(Vector3(0.95, 0.08, 0.08), Color(0.45, 0.30, 0.22), Vector3(0.0, ry, 2.15))
+		if _ruin_rebar_mat != null:
+			r_box.material_override = _ruin_rebar_mat
+		tower.add_child(r_box)
 	for rail_x: float in [-0.48, 0.48]:
-		tower.add_child(_make_colored_box(Vector3(0.08, 14.2, 0.08), Color(0.42, 0.28, 0.20), Vector3(rail_x, 7.1, 2.15)))
+		var rl_box := _make_colored_box(Vector3(0.08, 14.2, 0.08), Color(0.42, 0.28, 0.20), Vector3(rail_x, 7.1, 2.15))
+		if _ruin_rebar_mat != null:
+			rl_box.material_override = _ruin_rebar_mat
+		tower.add_child(rl_box)
 	var landing_col := Color(0.28, 0.25, 0.22)
 	var rail_col := Color(0.48, 0.26, 0.18)
 	var stair_landings := [
-		[Vector3(-3.3, 0.05, 3.3), Vector3(2.4, 0.28, 2.4)],
-		[Vector3(3.3, 3.50, 3.3), Vector3(2.4, 0.28, 2.4)],
-		[Vector3(3.3, 6.98, -3.3), Vector3(2.4, 0.28, 2.4)],
-		[Vector3(-3.3, 10.46, -3.3), Vector3(2.4, 0.28, 2.4)],
-		[Vector3(-3.3, 14.0, 3.3), Vector3(2.4, 0.35, 2.8)],
+		[Vector3(-3.3, 0.18, 3.3), Vector3(2.4, 0.36, 2.4)],
+		[Vector3(3.3, 3.50, 3.3), Vector3(2.4, 0.36, 2.4)],
+		[Vector3(3.3, 6.98, -3.3), Vector3(2.4, 0.36, 2.4)],
+		[Vector3(-3.3, 10.46, -3.3), Vector3(2.4, 0.36, 2.4)],
+		[Vector3(-3.3, 14.0, 3.3), Vector3(2.4, 0.38, 2.8)],
 	]
 	for ld: Array in stair_landings:
-		tower.add_child(_make_colored_box(ld[1], landing_col, ld[0]))
+		var ld_mi := _make_colored_box(ld[1], landing_col, ld[0])
+		if _ruin_concrete_mat != null:
+			ld_mi.material_override = _ruin_concrete_mat
+		tower.add_child(ld_mi)
 		tower.add_child(_make_box_collider(ld[1], ld[0]))
 	var ramp_flights := [
-		[Vector3(0.0, 1.85, 3.3), Vector3(6.2, 0.22, 1.8), Vector3(0.0, 0.0, 34.5), Vector3(0.0, 0.65, 0.92), Vector3(6.2, 1.1, 0.08)],
-		[Vector3(3.3, 5.32, 0.0), Vector3(1.8, 0.22, 6.2), Vector3(34.5, 0.0, 0.0), Vector3(0.92, 0.65, 0.0), Vector3(0.08, 1.1, 6.2)],
-		[Vector3(0.0, 8.80, -3.3), Vector3(6.2, 0.22, 1.8), Vector3(0.0, 0.0, -34.5), Vector3(0.0, 0.65, -0.92), Vector3(6.2, 1.1, 0.08)],
-		[Vector3(-3.3, 12.30, 0.0), Vector3(1.8, 0.22, 6.2), Vector3(-34.5, 0.0, 0.0), Vector3(-0.92, 0.65, 0.0), Vector3(0.08, 1.1, 6.2)],
+		[Vector3(0.0, 1.85, 3.3), Vector3(6.2, 0.35, 1.8), Vector3(0.0, 0.0, 34.5), Vector3(0.0, 0.65, 0.92), Vector3(6.2, 1.1, 0.08)],
+		[Vector3(3.3, 5.32, 0.0), Vector3(1.8, 0.35, 6.2), Vector3(34.5, 0.0, 0.0), Vector3(0.92, 0.65, 0.0), Vector3(0.08, 1.1, 6.2)],
+		[Vector3(0.0, 8.80, -3.3), Vector3(6.2, 0.35, 1.8), Vector3(0.0, 0.0, -34.5), Vector3(0.0, 0.65, -0.92), Vector3(6.2, 1.1, 0.08)],
+		[Vector3(-3.3, 12.30, 0.0), Vector3(1.8, 0.35, 6.2), Vector3(-34.5, 0.0, 0.0), Vector3(-0.92, 0.65, 0.0), Vector3(0.08, 1.1, 6.2)],
 	]
 	for fl: Array in ramp_flights:
 		var r_mesh := _make_colored_box(fl[1], Color(0.30, 0.24, 0.20), fl[0])
+		if _ruin_rebar_mat != null:
+			r_mesh.material_override = _ruin_rebar_mat
 		r_mesh.rotation_degrees = fl[2]
 		tower.add_child(r_mesh)
 		var r_col := _make_box_collider(fl[1], fl[0])
 		r_col.rotation_degrees = fl[2]
 		tower.add_child(r_col)
 		var g_mesh := _make_colored_box(fl[4], rail_col, (fl[0] as Vector3) + (fl[3] as Vector3))
+		if _ruin_rebar_mat != null:
+			g_mesh.material_override = _ruin_rebar_mat
 		g_mesh.rotation_degrees = fl[2]
 		tower.add_child(g_mesh)
-	tower.add_child(_make_colored_box(Vector3(0.25, 9.0, 0.25), Color(0.55, 0.25, 0.2), Vector3(0, 18.5, 0)))
 	var tower_light := OmniLight3D.new()
-	tower_light.position = Vector3(0, 23.2, 0)
-	tower_light.light_color = Color(1.0, 0.2, 0.15)
+	tower_light.position = Vector3(1.8, 22.8, -1.8)
+	tower_light.light_color = Color(1.0, 0.22, 0.16)
 	tower_light.light_energy = 5.0
-	tower_light.omni_range = 40.0
+	tower_light.omni_range = 42.0
 	tower.add_child(tower_light)
 	add_child(tower)
 
-	# --- SECTOR 3: Walk-In Dark Limestone Cave Tunnel (+210, 16.0, -55) ---
+	# --- SECTOR 3: Ribbed Concrete Bio-Containment Cave Tunnel Portal + Walk-In Limestone Cavern (+210, 16.0, -55) ---
 	var cave_y := sample_height(210.0, -55.0)
 	var cave := StaticBody3D.new()
 	cave.name = "LimestoneCaveTunnel"
 	cave.position = Vector3(210.0, cave_y, -55.0)
 	var stone := Color(0.20, 0.20, 0.19)
-	# Left wall, Right wall, Back wall, Overhead thick rock ceiling (open South mouth facing +Z!)
 	for cw: Array in [
 		[Vector3(2.4, 7.5, 34.0), Vector3(-9.0, 3.75, 0.0)],
 		[Vector3(2.4, 7.5, 34.0), Vector3(9.0, 3.75, 0.0)],
 		[Vector3(20.4, 7.5, 2.6), Vector3(0.0, 3.75, -16.0)],
 		[Vector3(21.0, 2.6, 35.0), Vector3(0.0, 7.8, 0.0)],
-		[Vector3(2.2, 6.2, 2.2), Vector3(-2.5, 3.1, -4.0)], # Interior stalagmite pillar
+		[Vector3(2.2, 6.2, 2.2), Vector3(-2.5, 3.1, -4.0)],
 		[Vector3(2.0, 5.8, 2.0), Vector3(3.2, 2.9, -9.0)],
 	]:
-		cave.add_child(_make_colored_box(cw[0], stone, cw[1]))
+		var cw_mi := _make_colored_box(cw[0], stone, cw[1])
+		if _basalt_rock_mat != null:
+			cw_mi.material_override = _basalt_rock_mat
+		cave.add_child(cw_mi)
 		cave.add_child(_make_box_collider(cw[0], cw[1]))
+	if not is_headless and ResourceLoader.exists("res://assets/models/island/cave_ribbed_tunnel_portal.glb"):
+		_instantiate_glb_landmark(cave, "res://assets/models/island/cave_ribbed_tunnel_portal.glb", Vector3(0.0, -0.05, 16.8), Vector3.ZERO, Vector3.ONE, {"bark": _bark_pbr_mat, "*": _ruin_concrete_mat}, true)
+		_attach_quarantine_placard(cave, Vector3(-6.8, 0.0, 19.8), 14.0, "SECTOR 03 // SUBTERRANEAN CONTAINMENT\nAUTHORIZED BIO-HAZARD ACCESS ONLY")
+		var cave_bounce := OmniLight3D.new()
+		cave_bounce.position = Vector3(0.0, 2.4, 12.0)
+		cave_bounce.light_color = Color(0.94, 0.64, 0.30)
+		cave_bounce.light_energy = 1.45
+		cave_bounce.omni_range = 16.0
+		cave.add_child(cave_bounce)
 	add_child(cave)
 
-	# --- SECTOR 4: Walkable Suspended Rope Bridge over Highland Ravine (x = -30, z = -294..-234, Locked Q3.5a!) ---
+	# --- SECTOR 4: Walkable Suspended Rope Bridge + Solid Jolt-Collided Highland Cliff Strata Ledges ---
 	var south_anchor := Vector3(-30.0, sample_height(-30.0, -234.0) - 0.15, -234.0)
 	var north_anchor := Vector3(-30.0, sample_height(-30.0, -294.0) - 0.15, -294.0)
 	var bridge_mid := (south_anchor + north_anchor) * 0.5
@@ -1164,9 +1370,10 @@ func _build_biome_landmarks() -> void:
 	rope_bridge.global_position = bridge_mid
 	rope_bridge.look_at(north_anchor, Vector3.UP)
 
-	# RV-16: Layered Highland cliff rock strata ledges along both North & South ravine walls
-	var strata_root := Node3D.new()
+	# Solid-vs-Soft Jolt Physics Contract: HighlandRavineStrata is now a StaticBody3D with >=1.1m thick BoxShape3D colliders!
+	var strata_root := StaticBody3D.new()
 	strata_root.name = "HighlandRavineStrata"
+	strata_root.collision_layer = 1
 	var strata_rng := RandomNumberGenerator.new()
 	strata_rng.seed = 20261216
 	for sx_i: int in range(-182, 124, 14):
@@ -1179,36 +1386,87 @@ func _build_biome_landmarks() -> void:
 			var w := strata_rng.randf_range(7.5, 13.5)
 			var d := strata_rng.randf_range(2.8, 4.6)
 			var ledge_col := Color(0.25, 0.24, 0.22) if wall_sign < 0.0 else Color(0.21, 0.20, 0.19)
-			var ledge := _make_colored_box(Vector3(w, 1.6, d), ledge_col, Vector3(sx, sy + 0.45, sz))
-			ledge.rotation_degrees = Vector3(wall_sign * 9.0, strata_rng.randf_range(-8.0, 8.0), strata_rng.randf_range(-4.0, 4.0))
-			ledge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var l_rot := Vector3(wall_sign * 9.0, strata_rng.randf_range(-8.0, 8.0), strata_rng.randf_range(-4.0, 4.0))
+			var l_pos := Vector3(sx, sy + 0.45, sz)
+			var ledge := _make_colored_box(Vector3(w, 1.6, d), ledge_col, l_pos)
+			if _basalt_rock_mat != null:
+				ledge.material_override = _basalt_rock_mat
+			ledge.rotation_degrees = l_rot
 			strata_root.add_child(ledge)
-			var sub_ledge := _make_colored_box(Vector3(w * 0.72, 1.1, d * 0.75), ledge_col.lightened(0.08), Vector3(sx + 1.2, sy + 1.65, sz + wall_sign * 1.4))
-			sub_ledge.rotation_degrees = Vector3(wall_sign * 6.0, strata_rng.randf_range(-10.0, 10.0), 0.0)
-			sub_ledge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var l_col := _make_box_collider(Vector3(w, 1.6, d), l_pos)
+			l_col.rotation_degrees = l_rot
+			strata_root.add_child(l_col)
+
+			var sl_pos := Vector3(sx + 1.2, sy + 1.65, sz + wall_sign * 1.4)
+			var sl_rot := Vector3(wall_sign * 6.0, strata_rng.randf_range(-10.0, 10.0), 0.0)
+			var sub_ledge := _make_colored_box(Vector3(w * 0.72, 1.1, d * 0.75), ledge_col.lightened(0.08), sl_pos)
+			if _basalt_rock_mat != null:
+				sub_ledge.material_override = _basalt_rock_mat
+			sub_ledge.rotation_degrees = sl_rot
 			strata_root.add_child(sub_ledge)
+			var sl_col := _make_box_collider(Vector3(w * 0.72, 1.1, d * 0.75), sl_pos)
+			sl_col.rotation_degrees = sl_rot
+			strata_root.add_child(sl_col)
 	add_child(strata_root)
 
-	# --- SECTOR 5: Enclosed Heartland Sanctuary Caves + Geothermal Vents + Act III Objectives ---
+	# --- SECTOR 5: Shattered Geodesic Survey Dome (`Crysis 3` Callback) + Heartland Sanctuary Sunshaft Cavern ---
+	if not is_headless and ResourceLoader.exists("res://assets/models/island/caldera_shattered_geodome.glb"):
+		var dome_root := Node3D.new()
+		dome_root.name = "ShatteredCalderaGeodome"
+		add_child(dome_root)
+		var dome_ribs := [
+			[Vector3(-34.0, sample_height(-34.0, -396.0) - 0.3, -396.0), Vector3(0.0, 0.28, 0.0)],
+			[Vector3(38.0, sample_height(38.0, -404.0) - 0.3, -404.0), Vector3(0.0, PI - 0.32, 0.0)],
+			[Vector3(-24.0, sample_height(-24.0, -446.0) - 0.3, -446.0), Vector3(0.0, 1.15, 0.0)],
+		]
+		for dr: Array in dome_ribs:
+			_instantiate_glb_landmark(dome_root, "res://assets/models/island/caldera_shattered_geodome.glb", dr[0], dr[1], Vector3.ONE, {"rebar": _ruin_rebar_mat, "*": _basalt_rock_mat}, true)
+
 	var sanc_y := sample_height(0.0, -475.0)
 	var sanctuary := StaticBody3D.new()
 	sanctuary.name = "HeartlandSanctuaryCave"
 	sanctuary.position = Vector3(0.0, sanc_y, -475.0)
 	var obsidian := Color(0.11, 0.10, 0.13)
-	# Vaulted dark volcanic cavern (26m wide x 30m deep, South entrance facing Caldera basin!)
+	# Vaulted dark volcanic cavern with central overhead ceiling crack for warm Sanctuary sunshaft!
 	for sw: Array in [
 		[Vector3(2.8, 9.0, 30.0), Vector3(-13.0, 4.5, 0.0)],
 		[Vector3(2.8, 9.0, 30.0), Vector3(13.0, 4.5, 0.0)],
 		[Vector3(28.8, 9.0, 3.0), Vector3(0.0, 4.5, -14.5)],
-		[Vector3(29.0, 3.0, 31.0), Vector3(0.0, 9.5, 0.0)],
+		[Vector3(11.2, 3.0, 31.0), Vector3(-8.8, 9.5, 0.0)],
+		[Vector3(11.2, 3.0, 31.0), Vector3(8.8, 9.5, 0.0)],
+		[Vector3(6.6, 3.0, 11.0), Vector3(0.0, 9.5, -10.0)],
+		[Vector3(6.6, 3.0, 10.0), Vector3(0.0, 9.5, 10.5)],
 	]:
-		sanctuary.add_child(_make_colored_box(sw[0], obsidian, sw[1]))
+		var sw_mi := _make_colored_box(sw[0], obsidian, sw[1])
+		if _basalt_rock_mat != null:
+			sw_mi.material_override = _basalt_rock_mat
+		sanctuary.add_child(sw_mi)
 		sanctuary.add_child(_make_box_collider(sw[0], sw[1]))
-	# Faint warm geothermal ember glow inside the sanctuary cave
+	if not is_headless and ResourceLoader.exists("res://assets/models/island/sanctuary_sunshaft_portal.glb"):
+		_instantiate_glb_landmark(sanctuary, "res://assets/models/island/sanctuary_sunshaft_portal.glb", Vector3(0.0, -0.1, 15.2), Vector3.ZERO, Vector3.ONE, {"*": _basalt_rock_mat}, true)
+	if not is_headless and ResourceLoader.exists("res://shaders/lookdev_godray_shaft.gdshader"):
+		_sanctuary_sunbeam = MeshInstance3D.new()
+		var scyl := CylinderMesh.new()
+		scyl.top_radius = 1.9
+		scyl.bottom_radius = 4.6
+		scyl.height = 11.5
+		scyl.radial_segments = 20
+		scyl.cap_top = false
+		scyl.cap_bottom = false
+		var b_sm := ShaderMaterial.new()
+		b_sm.shader = load("res://shaders/lookdev_godray_shaft.gdshader") as Shader
+		b_sm.set_shader_parameter("shaft_color", Color(0.95, 0.72, 0.36, 0.16))
+		_sanctuary_sunbeam.mesh = scyl
+		_sanctuary_sunbeam.material_override = b_sm
+		_sanctuary_sunbeam.position = Vector3(0.0, 4.9, -0.5)
+		_sanctuary_sunbeam.rotation_degrees = Vector3(12.0, 0.0, -8.0)
+		_sanctuary_sunbeam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sanctuary.add_child(_sanctuary_sunbeam)
+	# Sanctuary Warm Rim & Amber Floor Bounce (#E8A856)
 	var sanc_light := OmniLight3D.new()
-	sanc_light.position = Vector3(0.0, 3.2, -4.0)
-	sanc_light.light_color = Color(0.95, 0.38, 0.16)
-	sanc_light.light_energy = 2.4
+	sanc_light.position = Vector3(0.0, 3.8, -1.5)
+	sanc_light.light_color = Color(0.91, 0.66, 0.34)
+	sanc_light.light_energy = 2.65
 	sanc_light.omni_range = 24.0
 	sanctuary.add_child(sanc_light)
 	add_child(sanctuary)
@@ -1229,7 +1487,10 @@ func _build_biome_landmarks() -> void:
 		add_child(vl)
 
 	# Act III Interactables positioned across Sector 5's real open Caldera landmarks!
-	add_child(_create_interactable("dead_alpha_inspection", Vector3(-4.5, sanc_y, -478.0), Vector3(1.8, 1.0, 1.8), Color(0.6, 0.15, 0.15)))
+	# STRICT TWO-LAYER SPOILER GATE: `dead_alpha_inspection` & Dr. Sato's `log_06_sanctuary_cave` unlock ONLY in Act III (`tier4_arsenal_unlocked`)!
+	var dead_alpha_prop := _create_interactable("dead_alpha_inspection", Vector3(-4.5, sanc_y, -478.0), Vector3(1.8, 1.0, 1.8), Color(0.6, 0.15, 0.15))
+	add_child(dead_alpha_prop)
+	_act3_gated_props.append(dead_alpha_prop)
 	add_child(_create_interactable("clean_sweep_nest", Vector3(4.5, sanc_y, -482.0), Vector3(4.0, 2.2, 3.0), Color(0.75, 0.35, 0.1)))
 
 	var relay_y := sample_height(-105.0, -405.0)
@@ -1256,7 +1517,9 @@ func _build_biome_landmarks() -> void:
 	atv_obj.add_child(atv_fire)
 	add_child(atv_obj)
 
-	# 6 Readable In-World Aethelgard Field Logs & Research Terminals (+$40 Intel Bonus each — explains the premise & exposes the lie!)
+	# 6 Readable In-World Aethelgard Field Logs (+$40 Intel Bonus each — STRICT Two-Layer Mystery Spoiler Gate!)
+	# Sectors 1-4 (`log_01`..`log_05`) plant subtle anomalies ONLY (zero early "0.00% viral load / no virus" spoiler!).
+	# Act III `log_06_sanctuary_cave` (Dr. M. Sato's signed PCR dossier + clipped ID badge) spawns ONLY during Protocol Clean Sweep!
 	var field_logs: Array[Dictionary] = [
 		{
 			"id": "log_01_beachhead",
@@ -1273,14 +1536,14 @@ func _build_biome_landmarks() -> void:
 		{
 			"id": "log_03_marsh_tower",
 			"pos": Vector3(-236.5, sample_height(-236.5, 57.0), 57.0),
-			"title": "POST BRAVO VET LOG — DR. M. SATO",
-			"body": "Ran PCR and blood panels on 14 tranquilized Orangutans and Bonobos.\nResult: ZERO viral load. There is NO Strain-09 on Pelagus Island.\nWhen I radioed HQ, Aethelgard locked our comms and evacuated staff—leaving crates of 'Sample Extractors' sealed in bio-hazard cases.",
+			"title": "POST BRAVO DISPATCH — VET WORKSTATION SEIZURE",
+			"body": "INTERNAL NOTICE: Corporate Security confiscated Chief Vet Dr. M. Sato's blood-panel drives and locked outbound Marsh Tower relays.\nOur standard tranquilizer cases were replaced overnight with sealed 'Neural Sample Extractor' injectors bearing hazmat-disposal serials.\nDr. Sato fled north toward the Caldera caves carrying her hardcopy lab binder.",
 		},
 		{
 			"id": "log_04_limestone_cave",
 			"pos": Vector3(204.0, sample_height(204.0, -37.0), -37.0),
 			"title": "SECURITY LOG — SPEAR-MAKER OBSERVATIONS",
-			"body": "The Chimpanzees in the caves weren't hostile when we arrived—they were hiding their young.\nAfter Contractor #408 shot their older male, survivors watched how he reloaded, stole two flashbangs from his tent, and started sharpening sticks.\nThey aren't infected. They're learning how we hunt.",
+			"body": "The Chimpanzees in the caves weren't hostile when we arrived—they were hiding their young.\nAfter Contractor #408 shot their older male, survivors watched how he reloaded, stole two flashbangs from his tent, and started sharpening sticks.\nThey aren't acting rabid. They're studying how we hunt.",
 		},
 		{
 			"id": "log_05_highland_bridge",
@@ -1291,12 +1554,17 @@ func _build_biome_landmarks() -> void:
 		{
 			"id": "log_06_sanctuary_cave",
 			"pos": Vector3(-7.0, sample_height(-7.0, -474.0), -474.0),
-			"title": "HEARTLAND SANCTUARY — EMERGENCY CARE LOG",
-			"body": "Surviving apes dragged their wounded all the way up into these warm volcanic caves.\nThey're using stolen gauze rolls to wrap bullet wounds and shielding infants.\nAethelgard's 'Clean Sweep' isn't quarantine—it's erasing the witnesses.",
+			"title": "DR. M. SATO — SIGNED PCR DOSSIER & LAB ID #04-SATO",
+			"body": "[CLIPPED PHOTO ID: DR. M. SATO — CHIEF WILDLIFE PATHOLOGIST, POST BRAVO]\nCERTIFIED PCR ASSAY (ALL 10 HOMINOIDEA SPECIES): 0.00% VIRAL LOAD. THERE IS NO STRAIN-09 ON PELAGUS ISLAND.\nAethelgard fabricated the outbreak to void the UN Sanctuary Charter for rare-earth strip mining. Your 'Sample Extractors' are lethal neurotoxin syringes—and Clean Sweep is erasing the last healthy witnesses.",
 		},
 	]
 	for fl: Dictionary in field_logs:
-		add_child(_create_field_log_prop(str(fl["id"]), fl["pos"], str(fl["title"]), str(fl["body"])))
+		var fid := str(fl["id"])
+		var log_prop := _create_field_log_prop(fid, fl["pos"], str(fl["title"]), str(fl["body"]))
+		if fid == "log_06_sanctuary_cave":
+			_attach_dr_sato_id_badge_visual(log_prop)
+			_act3_gated_props.append(log_prop)
+		add_child(log_prop)
 
 
 func _build_clearing_nodes_and_forward_camp() -> void:
@@ -1322,39 +1590,41 @@ func _build_clearing_nodes_and_forward_camp() -> void:
 	camp.position = active_pos
 	add_child(camp)
 
-	# Detailed A-Frame Forward Camp Tent (sloped canvas roof, olive groundsheet, ridge pole & open South doorway!)
+	# Catenary-Draped Walkable Cloth Forward Camp Tent (`draped_canvas_tent.glb` + wind/player-brush shader + open South +Z doorway!)
+	var is_headless_camp := DisplayServer.get_name().to_lower().contains("headless")
 	var tent := StaticBody3D.new()
 	tent.name = "TentStructure"
-	var tent_col := Color(0.36, 0.40, 0.28)
 	var pole_col := Color(0.24, 0.22, 0.20)
-	# Floor tarp
-	tent.add_child(_make_colored_box(Vector3(4.2, 0.05, 3.6), Color(0.22, 0.24, 0.19), Vector3(0.0, 0.025, 0.0)))
-	# Back wall + Side walls
-	for wall_spec: Array in [
-		[Vector3(4.4, 2.1, 0.16), Vector3(0.0, 1.05, -1.8)],
-		[Vector3(0.16, 2.1, 3.6), Vector3(-2.1, 1.05, 0.0)],
-		[Vector3(0.16, 2.1, 3.6), Vector3(2.1, 1.05, 0.0)],
-	]:
-		tent.add_child(_make_colored_box(wall_spec[0], tent_col, wall_spec[1]))
-		tent.add_child(_make_box_collider(wall_spec[0], wall_spec[1]))
-	# Sloped A-Frame Roof Panels + Ridge Pole + Corner Poles
-	var roof_l := _make_colored_box(Vector3(2.55, 0.12, 3.9), tent_col.lightened(0.08), Vector3(-1.12, 2.48, 0.0))
-	roof_l.rotation_degrees.z = 22.0
-	tent.add_child(roof_l)
-	var roof_r := _make_colored_box(Vector3(2.55, 0.12, 3.9), tent_col.lightened(0.08), Vector3(1.12, 2.48, 0.0))
-	roof_r.rotation_degrees.z = -22.0
-	tent.add_child(roof_r)
-	tent.add_child(_make_box_collider(Vector3(4.4, 0.2, 3.8), Vector3(0.0, 2.45, 0.0)))
-	tent.add_child(_make_colored_cylinder(0.06, 0.06, 4.0, pole_col, Vector3(0.0, 2.92, 0.0)))
-	(tent.get_child(tent.get_child_count() - 1) as Node3D).rotation_degrees.x = 90.0
-	for p_x: float in [-2.05, 2.05]:
-		tent.add_child(_make_colored_cylinder(0.06, 0.07, 2.2, pole_col, Vector3(p_x, 1.1, 1.78)))
-	# Warm interior tent lantern
+	if not is_headless_camp and ResourceLoader.exists("res://assets/models/lookdev/draped_canvas_tent.glb"):
+		_instantiate_glb_landmark(tent, "res://assets/models/lookdev/draped_canvas_tent.glb", Vector3(0.0, -0.02, 0.0), Vector3.ZERO, Vector3.ONE, {"pole": _vm_pole_mat, "*": _tent_cloth_mat}, false)
+		# Dedicated >= 0.36m thick Jolt colliders on the two sloped sidewalls & closed North rear gable ONLY (South +Z entrance 100% walkable & overhead shelter active!)
+		for side_s: float in [-1.0, 1.0]:
+			var sw := CollisionShape3D.new()
+			var sbs := BoxShape3D.new()
+			sbs.size = Vector3(0.38, 2.55, 3.65)
+			sw.shape = sbs
+			sw.position = Vector3(side_s * 1.15, 1.15, 0.0)
+			sw.rotation.z = -side_s * 0.68
+			tent.add_child(sw)
+		tent.add_child(_make_box_collider(Vector3(3.85, 2.35, 0.38), Vector3(0.0, 1.12, -1.82)))
+		tent.add_child(_make_box_collider(Vector3(2.4, 0.36, 3.75), Vector3(0.0, 2.38, 0.0)))
+	else:
+		var tent_col := Color(0.36, 0.40, 0.28)
+		tent.add_child(_make_colored_box(Vector3(4.2, 0.05, 3.6), Color(0.22, 0.24, 0.19), Vector3(0.0, 0.025, 0.0)))
+		for wall_spec: Array in [
+			[Vector3(4.4, 2.1, 0.38), Vector3(0.0, 1.05, -1.8)],
+			[Vector3(0.38, 2.1, 3.6), Vector3(-2.1, 1.05, 0.0)],
+			[Vector3(0.38, 2.1, 3.6), Vector3(2.1, 1.05, 0.0)],
+		]:
+			tent.add_child(_make_colored_box(wall_spec[0], tent_col, wall_spec[1]))
+			tent.add_child(_make_box_collider(wall_spec[0], wall_spec[1]))
+		tent.add_child(_make_box_collider(Vector3(4.4, 0.36, 3.8), Vector3(0.0, 2.45, 0.0)))
+	# Warm interior tent lantern ("fragile lightboat in the dark")
 	var tent_lamp := OmniLight3D.new()
-	tent_lamp.position = Vector3(0.0, 2.2, -0.4)
-	tent_lamp.light_color = Color(1.0, 0.82, 0.48)
-	tent_lamp.light_energy = 1.6
-	tent_lamp.omni_range = 7.0
+	tent_lamp.position = Vector3(0.0, 2.05, -0.35)
+	tent_lamp.light_color = Color(1.0, 0.78, 0.42)
+	tent_lamp.light_energy = 1.95
+	tent_lamp.omni_range = 8.5
 	tent.add_child(tent_lamp)
 	camp.add_child(tent)
 
@@ -1374,26 +1644,35 @@ func _build_clearing_nodes_and_forward_camp() -> void:
 	camp_term.add_child(screen_glow)
 	camp.add_child(camp_term)
 
-	# Detailed Portable Fuel Generator (engine block, red fuel tank, tubular cage & exhaust stack)
+	# Welded Tubular Roll-Cage Diesel Generator (`camp_generator_unit.glb` + Immersion #4 exhaust & vibration!)
 	var gen := CampGenerator.new()
 	gen.name = "CampGenerator"
 	gen.position = Vector3(-4.2, 0.0, 2.0)
-	gen.add_child(_make_colored_box(Vector3(1.05, 0.52, 0.72), Color(0.22, 0.24, 0.26), Vector3(0, 0.28, 0)))
-	gen.add_child(_make_colored_box(Vector3(0.92, 0.26, 0.62), Color(0.78, 0.18, 0.14), Vector3(0, 0.68, 0)))
-	gen.add_child(_make_colored_cylinder(0.05, 0.06, 0.55, Color(0.15, 0.15, 0.16), Vector3(-0.38, 0.95, -0.22)))
-	gen.add_child(_make_box_collider(Vector3(1.1, 0.95, 0.8), Vector3(0, 0.475, 0)))
+	if not is_headless_camp and ResourceLoader.exists("res://assets/models/island/camp_generator_unit.glb"):
+		var red_tank_mat := StandardMaterial3D.new()
+		red_tank_mat.albedo_color = Color(0.76, 0.16, 0.14)
+		red_tank_mat.roughness = 0.36
+		red_tank_mat.metallic = 0.30
+		_instantiate_glb_landmark(gen, "res://assets/models/island/camp_generator_unit.glb", Vector3.ZERO, Vector3.ZERO, Vector3.ONE, {"tank": red_tank_mat, "*": _vm_pole_mat}, false)
+	else:
+		gen.add_child(_make_colored_box(Vector3(1.05, 0.52, 0.72), Color(0.22, 0.24, 0.26), Vector3(0, 0.28, 0)))
+		gen.add_child(_make_colored_box(Vector3(0.92, 0.26, 0.62), Color(0.78, 0.18, 0.14), Vector3(0, 0.68, 0)))
+	gen.add_child(_make_box_collider(Vector3(1.12, 0.95, 0.82), Vector3(0, 0.475, 0)))
 	camp.add_child(gen)
 
-	# Detailed Cryo-Cooler (insulated steel body + glowing cyan vial chamber + LED beacon)
+	# Welded 10-Vial Cryo-Cooler (`camp_cryo_cooler_chassis.glb` + Immersion #4 10 physical glowing/flickering sample vials!)
 	var cooler := CryoCooler.new()
 	cooler.name = "CryoCooler"
 	cooler.position = Vector3(3.2, 0.0, 1.6)
-	cooler.add_child(_make_colored_box(Vector3(1.22, 0.82, 0.78), Color(0.20, 0.34, 0.44), Vector3(0, 0.41, 0)))
-	var cryo_glass := _make_colored_box(Vector3(0.92, 0.24, 0.52), Color(0.25, 0.88, 0.98), Vector3(0, 0.84, 0))
-	var cg_mat := (cryo_glass.mesh as BoxMesh).material as StandardMaterial3D
-	cg_mat.emission_enabled = true
-	cg_mat.emission = Color(0.18, 0.78, 0.95)
-	cooler.add_child(cryo_glass)
+	if not is_headless_camp and ResourceLoader.exists("res://assets/models/island/camp_cryo_cooler_chassis.glb"):
+		var cryo_housing_mat := StandardMaterial3D.new()
+		cryo_housing_mat.albedo_color = Color(0.16, 0.30, 0.38)
+		cryo_housing_mat.roughness = 0.34
+		cryo_housing_mat.metallic = 0.68
+		_instantiate_glb_landmark(cooler, "res://assets/models/island/camp_cryo_cooler_chassis.glb", Vector3.ZERO, Vector3.ZERO, Vector3.ONE, {"trim": _vm_pole_mat, "*": cryo_housing_mat}, false)
+	else:
+		cooler.add_child(_make_colored_box(Vector3(1.22, 0.82, 0.78), Color(0.20, 0.34, 0.44), Vector3(0, 0.41, 0)))
+	cooler.build_physical_vial_bay()
 	cooler.add_child(_make_box_collider(Vector3(1.22, 0.95, 0.78), Vector3(0, 0.475, 0)))
 	camp.add_child(cooler)
 
@@ -1559,8 +1838,19 @@ func _spawn_all_island_primates() -> void:
 		{"sp": "white_cheeked_gibbon", "pos": Vector3(-1.5, sanc_y, -481.0)},
 		{"sp": "western_chimpanzee", "pos": Vector3(1.8, sanc_y, -479.0)},
 	]
-	for w: Dictionary in wounded_specs:
-		_spawn_primate(str(w["sp"]), false, w["pos"], true)
+	for w_idx: int in range(wounded_specs.size()):
+		var w: Dictionary = wounded_specs[w_idx]
+		var w_ape := _spawn_primate(str(w["sp"]), false, w["pos"], true)
+		# Attach a cradled infant primate prop onto one Bonobo mother inside Heartland Sanctuary Caves (keeps passive_sanctuary_apes == 6!)
+		if w_idx == 1 and w_ape.visual_anchor != null and not DisplayServer.get_name().to_lower().contains("headless"):
+			var inf_prof: SpeciesProfile = SpeciesRegistry.load_all_profiles().get("bonobo", w_ape.profile)
+			var inf_rig := ProceduralPrimateRig.new()
+			inf_rig.name = "CradledInfantProp"
+			w_ape.visual_anchor.add_child(inf_rig)
+			inf_rig.build_for_species(inf_prof, "bonobo", false, false, false)
+			inf_rig.scale = Vector3.ONE * 0.42
+			inf_rig.position = Vector3(0.08, 0.24, -0.22)
+			inf_rig.rotation_degrees = Vector3(14.0, 168.0, 0.0)
 
 	# Minecraft-Style Player-Bubble Spawner + Earned 3-Clue & Acoustic Alpha Tracking (Locked Q1.1-Q2.3 — zero static Day-1 Alphas!)
 	wildlife_director = DynamicWildlifeDirector.new()
@@ -1587,6 +1877,8 @@ func _spawn_primate(sp_id: String, alpha: bool, pos: Vector3, passive_wounded: b
 
 func _on_tier4_arsenal_dropped() -> void:
 	if is_inside_tree():
+		_sync_act3_spoiler_gate()
+		_trigger_broken_hope_sanctuary_state()
 		_spawn_sanitation_squad()
 
 
@@ -1969,3 +2261,676 @@ func _make_box_collider(sz: Vector3, offset: Vector3) -> CollisionShape3D:
 	c.shape = s
 	c.position = offset
 	return c
+
+
+# ==============================================================================
+# STAGE 1B FULL-ISLAND PBR, IMMERSION, SPOILER GATE & GOLDEN-FRAME HELPERS
+# ==============================================================================
+
+func rain_intensity_now() -> float:
+	return weather_controller.rain_intensity if weather_controller != null else 0.0
+
+
+func _load_tex(path: String) -> Texture2D:
+	return load(path) as Texture2D if ResourceLoader.exists(path) else null
+
+
+func _init_island_pbr_materials() -> void:
+	if DisplayServer.get_name().to_lower().contains("headless"):
+		return
+	if ResourceLoader.exists("res://shaders/island_terrain_pbr.gdshader"):
+		_terrain_pbr_mat = ShaderMaterial.new()
+		_terrain_pbr_mat.shader = load("res://shaders/island_terrain_pbr.gdshader") as Shader
+		_terrain_pbr_mat.set_shader_parameter("marsh_water_y", MARSH_WATER_Y)
+		_terrain_pbr_mat.set_shader_parameter("mud_albedo_tex", _load_tex("res://assets/textures/pbr/mud/albedo.jpg"))
+		_terrain_pbr_mat.set_shader_parameter("mud_normal_tex", _load_tex("res://assets/textures/pbr/mud/normal.png"))
+		_terrain_pbr_mat.set_shader_parameter("mud_orm_tex", _load_tex("res://assets/textures/pbr/mud/orm.jpg"))
+		_terrain_pbr_mat.set_shader_parameter("litter_albedo_tex", _load_tex("res://assets/textures/pbr/litter/albedo.jpg"))
+		_terrain_pbr_mat.set_shader_parameter("litter_normal_tex", _load_tex("res://assets/textures/pbr/litter/normal.png"))
+		_terrain_pbr_mat.set_shader_parameter("litter_orm_tex", _load_tex("res://assets/textures/pbr/litter/orm.jpg"))
+		_terrain_pbr_mat.set_shader_parameter("rock_albedo_tex", _load_tex("res://assets/textures/pbr/basalt/albedo.jpg"))
+		_terrain_pbr_mat.set_shader_parameter("rock_normal_tex", _load_tex("res://assets/textures/pbr/basalt/normal.png"))
+		_terrain_pbr_mat.set_shader_parameter("rock_orm_tex", _load_tex("res://assets/textures/pbr/basalt/orm.jpg"))
+
+	if ResourceLoader.exists("res://shaders/lookdev_murky_water.gdshader"):
+		_marsh_water_mat = ShaderMaterial.new()
+		_marsh_water_mat.shader = load("res://shaders/lookdev_murky_water.gdshader") as Shader
+		_marsh_water_mat.set_shader_parameter("pool_center", Vector2(-225.0, 75.0))
+		_marsh_water_mat.set_shader_parameter("pool_radii", Vector2(105.0, 105.0))
+		_marsh_water_mat.set_shader_parameter("max_pool_depth", 1.75)
+		_marsh_water_mat.set_shader_parameter("use_vertex_depth", true)
+
+	if ResourceLoader.exists("res://shaders/brutalist_ruin.gdshader"):
+		var r_sh := load("res://shaders/brutalist_ruin.gdshader") as Shader
+		_ruin_concrete_mat = ShaderMaterial.new()
+		_ruin_concrete_mat.shader = r_sh
+		_ruin_concrete_mat.set_shader_parameter("water_level_y", MARSH_WATER_Y)
+		_ruin_concrete_mat.set_shader_parameter("concrete_albedo_tex", _load_tex("res://assets/textures/pbr/concrete/albedo.jpg"))
+		_ruin_concrete_mat.set_shader_parameter("concrete_normal_tex", _load_tex("res://assets/textures/pbr/concrete/normal.png"))
+		_ruin_concrete_mat.set_shader_parameter("concrete_orm_tex", _load_tex("res://assets/textures/pbr/concrete/orm.jpg"))
+		_ruin_concrete_mat.set_shader_parameter("rust_albedo_tex", _load_tex("res://assets/textures/pbr/rust/albedo.jpg"))
+		_ruin_concrete_mat.set_shader_parameter("rust_normal_tex", _load_tex("res://assets/textures/pbr/rust/normal.png"))
+		_ruin_concrete_mat.set_shader_parameter("rust_orm_tex", _load_tex("res://assets/textures/pbr/rust/orm.jpg"))
+
+		_ruin_rebar_mat = _ruin_concrete_mat.duplicate() as ShaderMaterial
+		_ruin_rebar_mat.set_shader_parameter("is_metal_rebar", 1.0)
+
+		_basalt_rock_mat = ShaderMaterial.new()
+		_basalt_rock_mat.shader = r_sh
+		_basalt_rock_mat.set_shader_parameter("water_level_y", MARSH_WATER_Y)
+		_basalt_rock_mat.set_shader_parameter("tint_color", Color(0.52, 0.56, 0.58))
+		_basalt_rock_mat.set_shader_parameter("concrete_albedo_tex", _load_tex("res://assets/textures/pbr/basalt/albedo.jpg"))
+		_basalt_rock_mat.set_shader_parameter("concrete_normal_tex", _load_tex("res://assets/textures/pbr/basalt/normal.png"))
+		_basalt_rock_mat.set_shader_parameter("concrete_orm_tex", _load_tex("res://assets/textures/pbr/basalt/orm.jpg"))
+		_basalt_rock_mat.set_shader_parameter("rust_albedo_tex", _load_tex("res://assets/textures/pbr/rust/albedo.jpg"))
+		_basalt_rock_mat.set_shader_parameter("rust_normal_tex", _load_tex("res://assets/textures/pbr/rust/normal.png"))
+		_basalt_rock_mat.set_shader_parameter("rust_orm_tex", _load_tex("res://assets/textures/pbr/rust/orm.jpg"))
+
+	if ResourceLoader.exists("res://shaders/lookdev_bark_pbr.gdshader"):
+		_bark_pbr_mat = ShaderMaterial.new()
+		_bark_pbr_mat.shader = load("res://shaders/lookdev_bark_pbr.gdshader") as Shader
+		_bark_pbr_mat.set_shader_parameter("bark_albedo_tex", _load_tex("res://assets/textures/pbr/bark/albedo.jpg"))
+		_bark_pbr_mat.set_shader_parameter("bark_normal_tex", _load_tex("res://assets/textures/pbr/bark/normal.png"))
+		_bark_pbr_mat.set_shader_parameter("bark_orm_tex", _load_tex("res://assets/textures/pbr/bark/orm.jpg"))
+
+	if ResourceLoader.exists("res://shaders/lookdev_tent_cloth.gdshader"):
+		_tent_cloth_mat = ShaderMaterial.new()
+		_tent_cloth_mat.shader = load("res://shaders/lookdev_tent_cloth.gdshader") as Shader
+		_tent_cloth_mat.set_shader_parameter("canvas_albedo_tex", _load_tex("res://assets/textures/pbr/canvas/albedo.jpg"))
+		_tent_cloth_mat.set_shader_parameter("canvas_normal_tex", _load_tex("res://assets/textures/pbr/canvas/normal.png"))
+		_tent_cloth_mat.set_shader_parameter("canvas_orm_tex", _load_tex("res://assets/textures/pbr/canvas/orm.jpg"))
+
+	if ResourceLoader.exists("res://shaders/lookdev_botanical_alpha.gdshader"):
+		var b_sh := load("res://shaders/lookdev_botanical_alpha.gdshader") as Shader
+		_canopy_leaf_mat = ShaderMaterial.new()
+		_canopy_leaf_mat.shader = b_sh
+		_canopy_leaf_mat.set_shader_parameter("foliage_albedo_tex", _load_tex("res://assets/textures/botanical/canopy_branch_cluster_albedo.png"))
+		_canopy_leaf_mat.set_shader_parameter("foliage_normal_tex", _load_tex("res://assets/textures/botanical/canopy_branch_cluster_normal.png"))
+		_canopy_leaf_mat.set_shader_parameter("wind_sway_amp", 0.20)
+
+		_liana_vine_mat = ShaderMaterial.new()
+		_liana_vine_mat.shader = b_sh
+		_liana_vine_mat.set_shader_parameter("foliage_albedo_tex", _load_tex("res://assets/textures/botanical/hanging_liana_vine_albedo.png"))
+		_liana_vine_mat.set_shader_parameter("foliage_normal_tex", _load_tex("res://assets/textures/botanical/hanging_liana_vine_normal.png"))
+		_liana_vine_mat.set_shader_parameter("wind_sway_amp", 0.24)
+
+	if ResourceLoader.exists("res://shaders/lookdev_viewmodel_metal.gdshader"):
+		_vm_pole_mat = ShaderMaterial.new()
+		_vm_pole_mat.shader = load("res://shaders/lookdev_viewmodel_metal.gdshader") as Shader
+		_vm_pole_mat.set_shader_parameter("detail_albedo_tex", _load_tex("res://assets/textures/pbr/gunmetal/albedo.jpg"))
+		_vm_pole_mat.set_shader_parameter("detail_normal_tex", _load_tex("res://assets/textures/pbr/gunmetal/normal.png"))
+		_vm_pole_mat.set_shader_parameter("detail_orm_tex", _load_tex("res://assets/textures/pbr/gunmetal/orm.jpg"))
+		_vm_pole_mat.set_shader_parameter("base_albedo", Color(0.20, 0.22, 0.24))
+		_vm_pole_mat.set_shader_parameter("base_metallic", 0.85)
+		_vm_pole_mat.set_shader_parameter("base_roughness", 0.34)
+
+
+func _instantiate_glb_landmark(parent: Node3D, res_path: String, pos: Vector3, rot_rad: Vector3, scale_v: Vector3, mat_rules: Dictionary, add_trimesh_col: bool) -> Node3D:
+	var packed := load(res_path) as PackedScene
+	if packed == null:
+		return null
+	var inst := packed.instantiate() as Node3D
+	inst.position = pos
+	inst.rotation = rot_rad
+	inst.scale = scale_v
+	parent.add_child(inst)
+	_apply_glb_mats_and_col(inst, mat_rules, add_trimesh_col)
+	return inst
+
+
+func _apply_glb_mats_and_col(node: Node, mat_rules: Dictionary, add_col: bool) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var lname := mi.name.to_lower()
+		var chosen: Material = null
+		for k: String in mat_rules.keys():
+			if k != "*" and lname.contains(k) and mat_rules[k] != null:
+				chosen = mat_rules[k] as Material
+				break
+		if chosen == null and mat_rules.has("*") and mat_rules["*"] != null:
+			chosen = mat_rules["*"] as Material
+		if chosen != null:
+			mi.material_override = chosen
+		if add_col and mi.mesh != null and not lname.contains("leaf") and not lname.contains("rebar"):
+			var sb := StaticBody3D.new()
+			sb.collision_layer = 1
+			sb.collision_mask = 1
+			var cs := CollisionShape3D.new()
+			var tri := mi.mesh.create_trimesh_shape()
+			tri.backface_collision = true
+			cs.shape = tri
+			sb.add_child(cs)
+			mi.add_child(sb)
+	for ch: Node in node.get_children():
+		_apply_glb_mats_and_col(ch, mat_rules, add_col)
+
+
+func _extract_glb_first_mesh(res_path: String, override_mat: Material) -> Mesh:
+	if DisplayServer.get_name().to_lower().contains("headless") or not ResourceLoader.exists(res_path):
+		return null
+	var packed := load(res_path) as PackedScene
+	if packed == null:
+		return null
+	var inst := packed.instantiate()
+	var found_mesh: Mesh = null
+	var stack: Array[Node] = [inst]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			found_mesh = (cur as MeshInstance3D).mesh.duplicate() as Mesh
+			if override_mat != null and found_mesh.get_surface_count() > 0:
+				found_mesh.surface_set_material(0, override_mat)
+			break
+		for c: Node in cur.get_children():
+			stack.append(c)
+	inst.free()
+	return found_mesh
+
+
+func _make_alpha_canopy_cluster_mm_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i: int in range(4):
+		var yaw := float(i) * (TAU / 4.0) + 0.3
+		var tilt := 0.28 if (i % 2 == 0) else -0.22
+		var b := Basis.from_euler(Vector3(tilt, yaw, 0.0))
+		var hw := 0.56
+		var hh := 0.44
+		var p0 := b * Vector3(-hw, -hh, 0.0)
+		var p1 := b * Vector3(hw, -hh, 0.0)
+		var p2 := b * Vector3(hw, hh, 0.0)
+		var p3 := b * Vector3(-hw, hh, 0.0)
+		var nrm := (b * Vector3(0.0, 0.85, 0.52)).normalized()
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p1)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p2)
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p2)
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p3)
+	var m := st.commit()
+	m.surface_set_material(0, _canopy_leaf_mat)
+	return m
+
+
+func _make_alpha_liana_mm_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for c: int in range(2):
+		var ang := float(c) * (PI * 0.5)
+		var side := Vector3(cos(ang), 0.0, sin(ang)) * 5.5
+		var nrm := Vector3(-sin(ang), 0.0, cos(ang))
+		var p0 := -side + Vector3(0.0, -0.5, 0.0)
+		var p1 := side + Vector3(0.0, -0.5, 0.0)
+		var p2 := side + Vector3(0.0, 0.5, 0.0)
+		var p3 := -side + Vector3(0.0, 0.5, 0.0)
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p1)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p2)
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p2)
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p3)
+	var m := st.commit()
+	m.surface_set_material(0, _liana_vine_mat)
+	return m
+
+
+func _build_subdivided_marsh_water_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cells := 64
+	var half_ext := 105.0
+	var step_m := (half_ext * 2.0) / float(cells)
+	var row_v := cells + 1
+	var pts: Array[Vector3] = []
+	var cols: Array[Color] = []
+	pts.resize(row_v * row_v)
+	cols.resize(row_v * row_v)
+	for iz: int in range(row_v):
+		var lz := -half_ext + float(iz) * step_m
+		for ix: int in range(row_v):
+			var lx := -half_ext + float(ix) * step_m
+			var wx := -225.0 + lx
+			var wz := 75.0 + lz
+			var depth := clampf(MARSH_WATER_Y - sample_height(wx, wz), 0.0, 1.75)
+			var idx := iz * row_v + ix
+			pts[idx] = Vector3(lx, 0.0, lz)
+			cols[idx] = Color(depth / 1.75, 0.0, 0.0, 1.0)
+	var nrm := Vector3.UP
+	for iz: int in range(cells):
+		for ix: int in range(cells):
+			var i00 := iz * row_v + ix
+			var i10 := i00 + 1
+			var i01 := i00 + row_v
+			var i11 := i01 + 1
+			st.set_normal(nrm); st.set_color(cols[i00]); st.add_vertex(pts[i00])
+			st.set_normal(nrm); st.set_color(cols[i10]); st.add_vertex(pts[i10])
+			st.set_normal(nrm); st.set_color(cols[i11]); st.add_vertex(pts[i11])
+			st.set_normal(nrm); st.set_color(cols[i00]); st.add_vertex(pts[i00])
+			st.set_normal(nrm); st.set_color(cols[i11]); st.add_vertex(pts[i11])
+			st.set_normal(nrm); st.set_color(cols[i01]); st.add_vertex(pts[i01])
+	return st.commit()
+
+
+func _attach_quarantine_placard(parent: Node3D, local_pos: Vector3, yaw_deg: float, label_txt: String) -> void:
+	var post := _make_colored_cylinder(0.045, 0.05, 1.65, Color(0.36, 0.22, 0.16), local_pos + Vector3(0.0, 0.82, 0.0))
+	if _ruin_rebar_mat != null:
+		post.material_override = _ruin_rebar_mat
+	parent.add_child(post)
+	var placard := _make_colored_box(Vector3(0.92, 0.58, 0.05), Color(0.88, 0.68, 0.14), local_pos + Vector3(0.0, 1.42, 0.0))
+	placard.rotation_degrees.y = yaw_deg
+	parent.add_child(placard)
+	var stripe := _make_colored_box(Vector3(0.84, 0.15, 0.06), Color(0.78, 0.16, 0.14), Vector3(0.0, 0.15, 0.0))
+	placard.add_child(stripe)
+	var lbl := Label3D.new()
+	lbl.text = label_txt
+	lbl.font_size = 18
+	lbl.pixel_size = 0.0021
+	lbl.modulate = Color(0.08, 0.08, 0.09)
+	lbl.outline_size = 0
+	lbl.position = Vector3(0.0, -0.08, 0.032)
+	placard.add_child(lbl)
+
+
+func _attach_dr_sato_id_badge_visual(log_prop: Node3D) -> void:
+	# Clipped visual ID photo card + laminated PCR dossier sheet beside the datapad (`STORY_BIBLE.md` Act III reveal!)
+	var sheet := _make_colored_box(Vector3(0.30, 0.015, 0.38), Color(0.92, 0.90, 0.84), Vector3(-0.22, 0.80, 0.06))
+	sheet.rotation_degrees.y = -14.0
+	log_prop.add_child(sheet)
+	var badge := _make_colored_box(Vector3(0.14, 0.02, 0.18), Color(0.96, 0.96, 0.98), Vector3(-0.08, 0.018, -0.10))
+	badge.rotation_degrees.y = 18.0
+	sheet.add_child(badge)
+	var photo := _make_colored_box(Vector3(0.055, 0.024, 0.068), Color(0.24, 0.34, 0.42), Vector3(-0.032, 0.004, -0.035))
+	badge.add_child(photo)
+	var stamp := _make_colored_box(Vector3(0.20, 0.02, 0.045), Color(0.78, 0.16, 0.14), Vector3(0.02, 0.012, 0.08))
+	sheet.add_child(stamp)
+
+
+func _build_living_air_particles() -> void:
+	_pollen_particles = CPUParticles3D.new()
+	_pollen_particles.name = "SunShaftPollenMotes"
+	_pollen_particles.amount = 72
+	_pollen_particles.lifetime = 5.5
+	_pollen_particles.preprocess = 2.0
+	_pollen_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_pollen_particles.emission_box_extents = Vector3(14.0, 5.5, 14.0)
+	_pollen_particles.gravity = Vector3(0.05, -0.03, 0.03)
+	_pollen_particles.initial_velocity_min = 0.08
+	_pollen_particles.initial_velocity_max = 0.24
+	var mote_q := QuadMesh.new()
+	mote_q.size = Vector2(0.034, 0.034)
+	var mote_m := StandardMaterial3D.new()
+	mote_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mote_m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mote_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mote_m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mote_m.albedo_color = Color(0.95, 0.82, 0.50, 0.58)
+	mote_q.material = mote_m
+	_pollen_particles.mesh = mote_q
+	add_child(_pollen_particles)
+
+	_steam_particles = CPUParticles3D.new()
+	_steam_particles.name = "JungleGroundSteamWisps"
+	_steam_particles.amount = 22
+	_steam_particles.lifetime = 5.8
+	_steam_particles.preprocess = 2.0
+	_steam_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_steam_particles.emission_box_extents = Vector3(18.0, 0.8, 18.0)
+	_steam_particles.gravity = Vector3(0.10, 0.16, 0.05)
+	_steam_particles.initial_velocity_min = 0.06
+	_steam_particles.initial_velocity_max = 0.20
+	var steam_q := QuadMesh.new()
+	steam_q.size = Vector2(2.6, 1.5)
+	if ResourceLoader.exists("res://shaders/lookdev_soft_wisp.gdshader"):
+		var w_sm := ShaderMaterial.new()
+		w_sm.shader = load("res://shaders/lookdev_soft_wisp.gdshader") as Shader
+		w_sm.set_shader_parameter("wisp_color", Color(0.76, 0.84, 0.82, 0.12))
+		steam_q.material = w_sm
+	_steam_particles.mesh = steam_q
+	add_child(_steam_particles)
+
+	_ash_particles = CPUParticles3D.new()
+	_ash_particles.name = "CalderaVolcanicAsh"
+	_ash_particles.amount = 68
+	_ash_particles.lifetime = 5.0
+	_ash_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_ash_particles.emission_box_extents = Vector3(16.0, 7.0, 16.0)
+	_ash_particles.gravity = Vector3(0.32, -0.45, 0.18)
+	_ash_particles.initial_velocity_min = 0.20
+	_ash_particles.initial_velocity_max = 0.55
+	_ash_particles.emitting = false
+	var ash_q := QuadMesh.new()
+	ash_q.size = Vector2(0.042, 0.042)
+	var ash_m := StandardMaterial3D.new()
+	ash_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ash_m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	ash_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ash_m.albedo_color = Color(0.62, 0.60, 0.58, 0.62)
+	ash_q.material = ash_m
+	_ash_particles.mesh = ash_q
+	add_child(_ash_particles)
+
+	_leaf_shower_particles = CPUParticles3D.new()
+	_leaf_shower_particles.name = "CanopyBranchLandingLeafShower"
+	_leaf_shower_particles.amount = 26
+	_leaf_shower_particles.lifetime = 3.2
+	_leaf_shower_particles.one_shot = true
+	_leaf_shower_particles.explosiveness = 0.86
+	_leaf_shower_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	_leaf_shower_particles.emission_sphere_radius = 1.8
+	_leaf_shower_particles.gravity = Vector3(0.45, -1.85, 0.22)
+	_leaf_shower_particles.initial_velocity_min = 0.6
+	_leaf_shower_particles.initial_velocity_max = 1.9
+	_leaf_shower_particles.emitting = false
+	var lf_q := QuadMesh.new()
+	lf_q.size = Vector2(0.16, 0.10)
+	var lf_m := StandardMaterial3D.new()
+	lf_m.albedo_color = Color(0.38, 0.56, 0.22)
+	lf_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	lf_q.material = lf_m
+	_leaf_shower_particles.mesh = lf_q
+	add_child(_leaf_shower_particles)
+
+
+func notify_canopy_branch_landing(world_pos: Vector3) -> void:
+	if _leaf_shower_particles == null or DisplayServer.get_name().to_lower().contains("headless"):
+		return
+	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	if cam != null and cam.global_position.distance_to(world_pos) <= 68.0:
+		_leaf_shower_particles.global_position = world_pos
+		_leaf_shower_particles.restart()
+		_leaf_shower_particles.emitting = true
+
+
+func _sync_island_pbr_uniforms_and_air(day_f: float, rain_amt: float) -> void:
+	if DisplayServer.get_name().to_lower().contains("headless"):
+		return
+	var therm_on: bool = (thermal_optics != null and thermal_optics.is_thermal_enabled)
+	var t_val := 1.0 if therm_on else 0.0
+	var wet := clampf(0.18 + rain_amt * 0.82, 0.14, 1.0)
+	var sun_dir := (-sun_light.global_transform.basis.z) if sun_light != null else Vector3(0.35, -0.74, 0.57)
+	var dapple := 0.44 * day_f * (1.0 - rain_amt * 0.72)
+
+	for sm: ShaderMaterial in [_terrain_pbr_mat, _ruin_concrete_mat, _ruin_rebar_mat, _basalt_rock_mat, _bark_pbr_mat, _tent_cloth_mat, _canopy_leaf_mat, _liana_vine_mat, _marsh_water_mat]:
+		if sm != null:
+			sm.set_shader_parameter("weather_wetness", wet)
+			sm.set_shader_parameter("thermal_mode", t_val)
+
+	if _terrain_pbr_mat != null:
+		_terrain_pbr_mat.set_shader_parameter("sun_dir_world", sun_dir)
+		_terrain_pbr_mat.set_shader_parameter("dapple_strength", dapple)
+	for r_sm: ShaderMaterial in [_ruin_concrete_mat, _basalt_rock_mat]:
+		if r_sm != null:
+			r_sm.set_shader_parameter("dapple_strength", dapple * 0.8)
+	for b_sm: ShaderMaterial in [_canopy_leaf_mat, _liana_vine_mat]:
+		if b_sm != null:
+			b_sm.set_shader_parameter("sun_dir_world", sun_dir)
+	if _tent_cloth_mat != null:
+		var wind_m := weather_controller.wind_gust_multiplier if weather_controller != null else 1.0
+		_tent_cloth_mat.set_shader_parameter("wind_strength", 0.34 * wind_m)
+		if player != null:
+			_tent_cloth_mat.set_shader_parameter("player_world_pos", player.global_position)
+
+	# Sync wading wakes onto Sector 2 MarshFloodWater!
+	if _marsh_water_mat != null:
+		var wakes: Array[Vector4] = []
+		wakes.resize(8)
+		for wi: int in range(8):
+			wakes[wi] = Vector4(0.0, 0.0, 0.0, 0.0)
+		if player != null and player.in_marsh_water:
+			var p_spd := Vector2(player.velocity.x, player.velocity.z).length()
+			wakes[0] = Vector4(player.global_position.x, MARSH_WATER_Y, player.global_position.z, clampf(0.85 + p_spd * 0.22, 0.85, 2.2))
+		var w_slot := 1
+		for n_a: Node in get_tree().get_nodes_in_group("primates"):
+			if w_slot >= 8:
+				break
+			if n_a is PrimateAgent:
+				var ape_w := n_a as PrimateAgent
+				if ape_w.state != PrimateAgent.AIState.DEAD and not ape_w.is_on_canopy:
+					if absf(ape_w.global_position.x + 225.0) <= 105.0 and absf(ape_w.global_position.z - 75.0) <= 105.0 and ape_w.global_position.y <= MARSH_WATER_Y + 0.15:
+						wakes[w_slot] = Vector4(ape_w.global_position.x, MARSH_WATER_Y, ape_w.global_position.z, 1.35)
+						w_slot += 1
+		_marsh_water_mat.set_shader_parameter("entity_wakes", wakes)
+
+	var active_cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	if active_cam != null:
+		var c_pos := active_cam.global_position
+		var sec := get_biome_at_position(c_pos)
+		if _pollen_particles != null:
+			_pollen_particles.global_position = c_pos + Vector3(0.0, 1.5, 0.0)
+			var show_pollen := (not therm_on) and day_f > 0.22 and rain_amt < 0.35 and sec <= 4
+			_pollen_particles.emitting = show_pollen
+			_pollen_particles.visible = show_pollen
+		if _steam_particles != null:
+			var gy := sample_height(c_pos.x, c_pos.z)
+			_steam_particles.global_position = Vector3(c_pos.x, maxf(gy, MARSH_WATER_Y if sec == 2 else gy) + 0.55, c_pos.z)
+			var show_steam := (not therm_on) and (sec in [2, 3, 4] or rain_amt > 0.15)
+			_steam_particles.emitting = show_steam
+			_steam_particles.visible = show_steam
+		if _ash_particles != null:
+			_ash_particles.global_position = c_pos + Vector3(0.0, 2.5, 0.0)
+			var show_ash := (not therm_on) and sec == 5
+			_ash_particles.emitting = show_ash
+			_ash_particles.visible = show_ash
+	if _sanctuary_sunbeam != null:
+		_sanctuary_sunbeam.visible = (not therm_on) and day_f > 0.12
+
+
+func _build_ecological_trail_storytelling() -> void:
+	## Immersion #3: Peaceful cracked fruit/foraging nests before first blood -> dragged branch barricades & gouged bark under high paranoia!
+	_trail_ecology_sites.clear()
+	var eco_root := Node3D.new()
+	eco_root.name = "EcologicalTrailStorytelling"
+	add_child(eco_root)
+	var trail_Anchors: Array[Vector2] = [
+		Vector2(14.0, 356.0), Vector2(28.0, 342.0), Vector2(-4.0, 298.0), Vector2(-6.0, 232.0),
+		Vector2(-58.0, 174.0), Vector2(-114.0, 150.0), Vector2(-188.0, 102.0), Vector2(-214.0, 74.0),
+		Vector2(54.0, 114.0), Vector2(106.0, 42.0), Vector2(168.0, -24.0), Vector2(190.0, -44.0),
+		Vector2(-98.0, -32.0), Vector2(-78.0, -142.0), Vector2(-46.0, -224.0), Vector2(-18.0, -310.0),
+	]
+	for idx_e: int in range(trail_Anchors.size()):
+		var pt := trail_Anchors[idx_e]
+		var py := sample_height(pt.x, pt.y)
+		if get_water_depth_at(pt.x, pt.y) > 0.25:
+			continue
+		var site := StaticBody3D.new()
+		site.name = "TrailEcoSite_%d" % idx_e
+		site.add_to_group("vaultable_obstacles")
+		site.position = Vector3(pt.x, py, pt.y)
+		site.rotation.y = float(idx_e) * 0.85
+
+		# Peaceful wildlife foraging state: woven ground bough nest + golden cracked jungle fruit husks
+		var peaceful := Node3D.new()
+		peaceful.name = "PeacefulForageSign"
+		peaceful.add_child(_make_colored_cylinder(0.62, 0.72, 0.14, Color(0.28, 0.22, 0.13), Vector3(0.9, 0.07, 0.0)))
+		for fi: int in range(3):
+			peaceful.add_child(_make_colored_sphere(Vector3(0.11, 0.09, 0.11), Color(0.76, 0.54, 0.16), Vector3(0.75 + float(fi) * 0.16, 0.16, -0.08 + float(fi % 2) * 0.16), 6, 4))
+		site.add_child(peaceful)
+
+		# High-paranoia territorial warning state: dragged thorny branch barricade + freshly gouged warning stake!
+		var paranoid := Node3D.new()
+		paranoid.name = "ParanoidBranchBarricade"
+		paranoid.visible = false
+		var b_log := _make_colored_cylinder(0.16, 0.22, 3.2, Color(0.22, 0.16, 0.11), Vector3(0.0, 0.34, 0.0))
+		if _bark_pbr_mat != null:
+			b_log.material_override = _bark_pbr_mat
+		b_log.rotation_degrees = Vector3(8.0, 0.0, 86.0)
+		paranoid.add_child(b_log)
+		for sp_i: int in range(-2, 3):
+			var thorn := _make_colored_cylinder(0.03, 0.07, 1.05, Color(0.30, 0.20, 0.13), Vector3(float(sp_i) * 0.52, 0.56, 0.08))
+			thorn.rotation_degrees = Vector3(-28.0, float(sp_i) * 18.0, float(sp_i) * 12.0)
+			paranoid.add_child(thorn)
+		# Gouged pale sapwood claw slash marks
+		var gouge := _make_colored_box(Vector3(0.42, 0.09, 0.05), Color(0.78, 0.64, 0.42), Vector3(0.0, 0.42, 0.18))
+		gouge.rotation_degrees.z = -18.0
+		paranoid.add_child(gouge)
+		site.add_child(paranoid)
+
+		var bar_col := _make_box_collider(Vector3(3.0, 0.72, 0.55), Vector3(0.0, 0.36, 0.0))
+		bar_col.disabled = true
+		site.add_child(bar_col)
+		eco_root.add_child(site)
+		_trail_ecology_sites.append({
+			"pos": site.position,
+			"peaceful": peaceful,
+			"paranoid": paranoid,
+			"collider": bar_col,
+		})
+
+
+func _update_ecological_trail_props() -> void:
+	for entry: Dictionary in _trail_ecology_sites:
+		var pos: Vector3 = entry["pos"]
+		var par: float = IslandBlackboard.get_paranoia_at(pos)
+		var escalated: bool = GameState.first_blood_drawn and (par >= 0.20 or IslandBlackboard.base_heat >= 28.0)
+		var p_node: Node3D = entry["peaceful"]
+		var h_node: Node3D = entry["paranoid"]
+		var c_shape: CollisionShape3D = entry["collider"]
+		if is_instance_valid(p_node):
+			p_node.visible = not escalated
+		if is_instance_valid(h_node):
+			h_node.visible = escalated
+		if is_instance_valid(c_shape):
+			c_shape.disabled = not escalated
+
+
+func _sync_act3_spoiler_gate() -> void:
+	## Strict Two-Layer Mystery Spoiler Gate (`GEMINI.md` & `STORY_BIBLE.md`):
+	## Dr. Sato's signed 0.00% PCR dossier (`log_06_sanctuary_cave`) and the neurotoxin Sample Extractor (`dead_alpha_inspection`)
+	## exist ONLY once Act III (`tier4_arsenal_unlocked`) begins!
+	var unlocked := GameState.tier4_arsenal_unlocked
+	for prop: Node3D in _act3_gated_props:
+		if not is_instance_valid(prop):
+			continue
+		prop.visible = unlocked
+		for ch: Node in prop.get_children():
+			if ch is CollisionShape3D:
+				(ch as CollisionShape3D).disabled = not unlocked
+
+
+func _trigger_broken_hope_sanctuary_state() -> void:
+	## Titan-Fall Moral Inversion: Once Sample #10 falls (`tier4_arsenal_unlocked`), Sanctuary Cave survivors
+	## drop into helpless trembling / crouching / infant-shielding broken-hope postures!
+	for n: Node in get_tree().get_nodes_in_group("passive_sanctuary_apes"):
+		if n is PrimateAgent:
+			var ape := n as PrimateAgent
+			ape.broken_hope_sanctuary = true
+			if ape.proc_rig != null:
+				ape.proc_rig.broken_hope_mode = true
+
+
+# --- Built-In 5-Biome Golden-Frame Forward+ Verification Renderer (Zero _tmp_* scripts!) ---
+
+func _parse_golden_capture_cli() -> void:
+	var all_args: PackedStringArray = OS.get_cmdline_args()
+	all_args.append_array(OS.get_cmdline_user_args())
+	for arg: String in all_args:
+		if arg.begins_with("--island-golden-capture="):
+			_golden_capture_dir = arg.trim_prefix("--island-golden-capture=").strip_edges()
+			if not _golden_capture_dir.is_empty():
+				DirAccess.make_dir_recursive_absolute(_golden_capture_dir)
+				_golden_capture_active = true
+
+
+func _begin_golden_capture_mode() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	GameState.deployment_briefing_seen = true
+	if hud != null:
+		hud._dismiss_briefing()
+	if player != null:
+		player.ui_blocks_input = true
+		player.set_physics_process(false)
+	_golden_cam = Camera3D.new()
+	_golden_cam.name = "GoldenCaptureCamera"
+	_golden_cam.fov = 70.0
+	_golden_cam.near = 0.08
+	_golden_cam.far = 420.0
+	add_child(_golden_cam)
+	_golden_cam.current = true
+	_stage_golden_biome_shot(0)
+
+
+func _stage_golden_biome_shot(step: int) -> void:
+	_golden_capture_step = step
+	_golden_capture_wait = 18
+	var cam_pos := Vector3.ZERO
+	var look_pt := Vector3.ZERO
+
+	match step:
+		0:
+			# S1 Coastal Bamboo Beachhead: Draped Walkable Cloth Tent, 10-Vial Cryo-Cooler, Buttress Canopy & Mud Footpath
+			GameState.cycle_time_sec = 220.0
+			GameState.stored_samples = {1: "siamang", 2: "white_cheeked_gibbon", 3: "bornean_orangutan"}
+			if weather_controller != null:
+				weather_controller.force_weather_state(WeatherController.WeatherState.CLEAR, 120.0)
+			cam_pos = Vector3(1.4, sample_height(1.4, 403.5) + 1.75, 403.5)
+			look_pt = Vector3(-0.2, sample_height(0.0, 395.0) + 1.35, 394.5)
+		1:
+			# S2 Strangler-Fig Marsh Ruins: Collapsed Concrete Viaduct, 16m Steel Watchtower & Voronoi Raindrop Water Ripples!
+			GameState.cycle_time_sec = 360.0
+			if weather_controller != null:
+				weather_controller.force_weather_state(WeatherController.WeatherState.TROPICAL_RAINSTORM, 120.0)
+				weather_controller.step_weather(0.2)
+			cam_pos = Vector3(-188.0, MARSH_WATER_Y + 2.35, 96.5)
+			look_pt = Vector3(-224.0, MARSH_WATER_Y + 4.8, 66.0)
+		2:
+			# S3 Deep Jungle & Ribbed Concrete Bio-Containment Cave Portal + Strangler Roots
+			GameState.cycle_time_sec = 880.0 # Warm Golden Dusk light hitting brutalist cave portal!
+			if weather_controller != null:
+				weather_controller.force_weather_state(WeatherController.WeatherState.CLEAR, 120.0)
+				weather_controller.step_weather(0.2)
+			cam_pos = Vector3(204.5, sample_height(204.5, -18.5) + 1.85, -18.5)
+			look_pt = Vector3(210.0, sample_height(210.0, -55.0) + 3.4, -40.0)
+		3:
+			# S4 Highland Crags, Solid Basalt Cliff Strata Ledges & Suspended Ravine Rope Bridge
+			GameState.cycle_time_sec = 280.0
+			if weather_controller != null:
+				weather_controller.force_weather_state(WeatherController.WeatherState.OVERCAST_MIST, 120.0)
+				weather_controller.step_weather(0.2)
+			cam_pos = Vector3(-34.5, sample_height(-34.5, -226.0) + 2.3, -226.0)
+			look_pt = Vector3(-30.0, sample_height(-30.0, -275.0) + 1.2, -282.0)
+		4:
+			# S5 Volcanic Caldera Shattered Geodome & Heartland Sanctuary Sunshaft Cavern (Act III Dr. Sato Dossier + Broken Hope)
+			GameState.cycle_time_sec = 320.0
+			GameState.tier4_arsenal_unlocked = true
+			_sync_act3_spoiler_gate()
+			_trigger_broken_hope_sanctuary_state()
+			if weather_controller != null:
+				weather_controller.force_weather_state(WeatherController.WeatherState.CLEAR, 120.0)
+				weather_controller.step_weather(0.2)
+			cam_pos = Vector3(0.8, sample_height(0.0, -475.0) + 2.25, -457.5)
+			look_pt = Vector3(-1.5, sample_height(0.0, -475.0) + 1.45, -476.0)
+
+	_golden_cam.global_position = cam_pos
+	_golden_cam.look_at(look_pt, Vector3.UP)
+	if player != null:
+		player.global_position = cam_pos + Vector3(0.0, -1.6, 2.2)
+	if foliage_streamer != null:
+		_last_obs_chunk = Vector2i(99999, 99999)
+		foliage_streamer._last_center_chunk = Vector2i(99999, 99999)
+		foliage_streamer.update_chunks_around(cam_pos, true)
+	_current_fog_begin = {0: 36.0, 1: 28.0, 2: 30.0, 3: 24.0, 4: 18.0}.get(step, 32.0)
+	_current_fog_end = {0: 185.0, 1: 135.0, 2: 128.0, 3: 105.0, 4: 85.0}.get(step, 140.0)
+	_update_biome_atmosphere_and_region(1.0)
+
+
+func _step_golden_capture_frames() -> void:
+	if _golden_capture_wait > 0:
+		_golden_capture_wait -= 1
+		return
+	var filenames: Array[String] = [
+		"island_s1_coastal_beachhead_cloth_tent.png",
+		"island_s2_marsh_viaduct_voronoi_rain.png",
+		"island_s3_concrete_cave_portal_dusk.png",
+		"island_s4_highland_ravine_strata_bridge.png",
+		"island_s5_sanctuary_sunshaft_act3_sato.png",
+	]
+	var img := get_viewport().get_texture().get_image()
+	if img != null:
+		var out_file := _golden_capture_dir.path_join(filenames[_golden_capture_step])
+		img.save_png(out_file)
+		print("[GOLDEN-CAPTURE] Saved %s (%dx%d)" % [out_file, img.get_width(), img.get_height()])
+	if _golden_capture_step + 1 < filenames.size():
+		_stage_golden_biome_shot(_golden_capture_step + 1)
+	else:
+		print("[GOLDEN-CAPTURE] All 5 biome golden frames captured cleanly.")
+		get_tree().quit(0)

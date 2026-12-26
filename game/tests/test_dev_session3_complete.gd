@@ -196,7 +196,7 @@ func _test_q20_dossier_q21_controls_o4_calm_o14_guard_and_o17_map(scene_tree: Sc
 	assert_eq(game_state.record_species_behavior_observation("siamang", "combat_arm", "Arm shot stunned.", 35), 100, "Q20 Stage 1: Combat hit reaches 100%")
 	var compiled: Array[String] = game_state.compile_all_ready_containment_profiles()
 	assert_true(compiled.has("siamang"), "Q20 Stage 2: Base Camp Terminal compiles 100% Siamang profile")
-	assert_eq(game_state.credits, credits_pre + 60, "Q20 Stage 2: Compiling containment profile awards +$60")
+	assert_eq(game_state.credits, credits_pre + 75, "Q20 Stage 2: Compiling containment profile awards +$75")
 
 	# Q21 Controls: [Q] Set Down Cryo-Case, [L] Flashlight keybind, [Z] Cycle Throwable
 	player.loadout.add_vial_to_cryo_case(1, "siamang")
