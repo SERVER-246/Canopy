@@ -8,8 +8,8 @@ render_mode cull_disabled, depth_draw_opaque;
 
 uniform vec2 flow_dir = vec2(0.15, 0.85);
 uniform float flow_speed = 0.22;
-uniform float crust_coverage : hint_range(0.0, 0.95) = 0.52;
-uniform float emission_power : hint_range(0.5, 8.0) = 3.4;
+uniform float crust_coverage : hint_range(0.0, 0.95) = 0.56;
+uniform float emission_power : hint_range(0.5, 4.0) = 1.65;
 uniform float thermal_mode : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
@@ -68,15 +68,16 @@ void fragment() {
 	} else {
 		float hot_mask = smoothstep(crust_coverage - 0.18, crust_coverage + 0.24, magma_veins * 0.72 + (1.0 - crust_plates) * 0.48);
 		vec3 obsidian_crust = vec3(0.075, 0.068, 0.072) * (0.75 + 0.5 * crust_plates);
-		vec3 magma_crimson = vec3(0.78, 0.12, 0.02);
-		vec3 magma_orange = vec3(1.0, 0.44, 0.04);
-		vec3 magma_yellow = vec3(1.0, 0.88, 0.36);
+		vec3 magma_crimson = vec3(0.68, 0.08, 0.01);
+		vec3 magma_orange = vec3(0.96, 0.32, 0.02);
+		vec3 magma_yellow = vec3(1.0, 0.68, 0.14);
 
 		vec3 molten_col = mix(magma_crimson, magma_orange, smoothstep(0.15, 0.62, hot_mask));
-		molten_col = mix(molten_col, magma_yellow, smoothstep(0.68, 0.96, hot_mask));
+		molten_col = mix(molten_col, magma_yellow, smoothstep(0.72, 0.98, hot_mask));
 
-		ALBEDO = mix(obsidian_crust, molten_col * 0.45, hot_mask);
-		EMISSION = molten_col * (hot_mask * hot_mask) * emission_power * pulse;
+		ALBEDO = mix(obsidian_crust, molten_col * 0.38, hot_mask);
+		// Hard HDR cap keeps lava glowing rich molten amber-orange without ACES white blowout (S5-06!)
+		EMISSION = clamp(molten_col * (hot_mask * hot_mask) * emission_power * pulse, vec3(0.0), vec3(1.75, 0.95, 0.32));
 		ROUGHNESS = mix(0.84, 0.28, hot_mask);
 		METALLIC = 0.05;
 		NORMAL = normalize(NORMAL + vec3(crust_plates - 0.5, 0.0, magma_veins - 0.5) * (1.0 - hot_mask) * 0.75);

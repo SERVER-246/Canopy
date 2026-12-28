@@ -13,6 +13,8 @@ const ISLAND_HALF_SIZE: float = 1500.0
 const GEOLOGY_HEIGHT_MIN: float = -40.0
 const GEOLOGY_HEIGHT_SPAN: float = 300.0
 const MARSH_WATER_Y: float = 2.75
+const MARSH_CENTER := Vector2(-225.0, 75.0)
+const MARSH_HALF_EXTENT: float = 125.0
 const WATERFALL_PLUNGE_WATER_Y: float = 11.15
 const AI_ACTIVE_RADIUS_M: float = 195.0
 
@@ -58,7 +60,13 @@ var moon_mesh: MeshInstance3D = null
 var _moon_mat: StandardMaterial3D = null
 var _moon_halo_mat: StandardMaterial3D = null
 var world_env: WorldEnvironment = null
-var sky_material: ProceduralSkyMaterial = null
+var sky_material: ShaderMaterial = null
+var _fog_volumes: Array[FogVolume] = []
+var _current_adj_brightness: float = 1.0
+var _current_adj_contrast: float = 1.08
+var _current_adj_saturation: float = 1.06
+var _current_sub_biome: int = 1
+var _discovered_sub_biomes: Dictionary = {1: true}
 var weather_controller: WeatherController = null
 var foliage_streamer: JungleFoliageStreamer = null
 var spectator_inspector: SpectatorInspector = null
@@ -86,10 +94,13 @@ var _refl_probe: ReflectionProbe = null
 var _terrain_pbr_mat: ShaderMaterial = null
 var _ocean_gerstner_mat: ShaderMaterial = null
 var _marsh_water_mat: ShaderMaterial = null
+var _river_flow_mat: ShaderMaterial = null
 var _waterfall_mat: ShaderMaterial = null
 var _lava_flow_mat: ShaderMaterial = null
 var _geol_cliff_mat: ShaderMaterial = null
+var _cave_rock_floor_mat: ShaderMaterial = null
 var _volc_cliff_mat: ShaderMaterial = null
+var _sanc_rock_floor_mat: ShaderMaterial = null
 var _ruin_concrete_mat: ShaderMaterial = null
 var _ruin_rebar_mat: ShaderMaterial = null
 var _basalt_rock_mat: ShaderMaterial = null
@@ -118,10 +129,16 @@ var _trail_ecology_timer: float = 0.0
 var _act3_gated_props: Array[Node3D] = []
 
 var _golden_capture_dir: String = ""
+var _golden_capture_mode: String = "both"
 var _golden_capture_active: bool = false
 var _golden_capture_step: int = 0
 var _golden_capture_wait: int = 0
 var _golden_cam: Camera3D = null
+var _golden_pass_idx: int = 0
+var _build_time_ms: int = 0
+var _perf_probe_active: bool = false
+var _perf_frame_samples_ms: Array[float] = []
+var _last_frame_usec: int = 0
 
 
 static func _ensure_geology_loaded() -> void:
@@ -219,7 +236,7 @@ static func get_inland_water_mask_at(x: float, z: float) -> float:
 	return _sample_geol_channel(x, z, 3)
 
 
-## Returns which biome region (1..5) owns world coordinate `(x, z)` across the 3.0 km archipelago.
+## Returns which biome region (1..5 core Story Sectors) owns `(x, z)` for Act I-III progression.
 static func get_biome_at_position(pos: Vector3) -> int:
 	if pos.z <= -310.0:
 		return 5 # Mt. Pelagus Active Stratovolcano, Magma Caldera & Heartland Caves
@@ -232,6 +249,36 @@ static func get_biome_at_position(pos: Vector3) -> int:
 	return 1 # Crescent Coconut-Palm Bay, Coral Lagoon & Southeast Offshore Reef Islet
 
 
+## Pelagus 2.0 8-Zone Ecological Sub-Biome ID (User Decision #1: promotes Mangrove Delta, Karst Coast & Offshore Islet!):
+##   1=Crescent Palm Bay, 2=Hydro-Dam Reservoir, 3=Banyan Waterfall Valley, 4=Cloud-Bamboo Highlands,
+##   5=Mt. Pelagus Volcano/Caldera, 6=Western Mangrove Delta, 7=Eastern Karst Coast, 8=SE Offshore Reef Islet.
+static func get_sub_biome_id(pos: Vector3) -> int:
+	if pos.x >= 680.0 and pos.z >= 410.0:
+		return 8 # SE Offshore Reef Islet
+	if pos.z <= -310.0:
+		return 5 # Mt. Pelagus Stratovolcano & Caldera
+	if pos.z <= -135.0 and pos.x <= 250.0:
+		return 4 # Cloud-Bamboo Highlands & Gorge
+	if pos.x <= -385.0 and pos.z > -135.0 and pos.z <= 340.0:
+		return 6 # Western Tidal Mangrove Delta
+	if pos.x >= 380.0 and pos.z > -310.0 and pos.z < 420.0:
+		return 7 # Eastern Karst Sea-Cliff Coast
+	return get_biome_at_position(pos)
+
+
+static func get_sub_biome_name(sub_id: int) -> String:
+	match sub_id:
+		1: return "Crescent Palm Bay"
+		2: return "Flooded Hydro-Dam Reservoir"
+		3: return "Banyan Cathedral Valley"
+		4: return "Cloud-Bamboo Highlands"
+		5: return "Mt. Pelagus Caldera"
+		6: return "Western Mangrove Delta"
+		7: return "Eastern Karst Sea-Cliffs"
+		8: return "Offshore Reef Islet"
+	return "Pelagus Archipelago"
+
+
 static func get_neighbor_border_biome(pos: Vector3) -> int:
 	var primary := get_biome_at_position(pos)
 	for offset: Vector3 in [Vector3(36, 0, 0), Vector3(-36, 0, 0), Vector3(0, 0, 36), Vector3(0, 0, -36)]:
@@ -241,13 +288,20 @@ static func get_neighbor_border_biome(pos: Vector3) -> int:
 	return primary
 
 
+## Single source of truth for the Sector 2 Flooded Hydro-Dam Reservoir (`MarshFloodWater` visual mesh + physics water depth + player wading).
+static func is_in_marsh_reservoir(x: float, z: float) -> bool:
+	if absf(x - MARSH_CENTER.x) > MARSH_HALF_EXTENT or absf(z - MARSH_CENTER.y) > MARSH_HALF_EXTENT:
+		return false
+	var gh := sample_height(x, z)
+	return gh < MARSH_WATER_Y and gh > -0.25
+
+
 ## Returns exact water surface elevation at `(x, z)`, or `-999.0` if dry land.
 static func get_water_surface_y_at(x: float, z: float) -> float:
 	var gh := sample_height(x, z)
-	# 1) Sector 2 Flooded Hydro-Dam Reservoir (`(-225, +75)`) & upper Mangrove channels
-	if x <= -115.0 and x >= -480.0 and absf(z - 85.0) <= 135.0:
-		if gh < MARSH_WATER_Y and gh > -0.25:
-			return MARSH_WATER_Y
+	# 1) Sector 2 Flooded Hydro-Dam Reservoir (single shared bounds with MarshFloodWater visual mesh!)
+	if is_in_marsh_reservoir(x, z):
+		return MARSH_WATER_Y
 	# 2) Sector 3 East Karst 36m Waterfall Emerald Plunge Pool (`(302, -62)`)
 	if Vector2(x - 302.0, z + 62.0).length() <= 24.0:
 		if gh < WATERFALL_PLUNGE_WATER_Y:
@@ -283,6 +337,7 @@ func _get_shared_mat(col: Color, rough: float = 0.88) -> StandardMaterial3D:
 
 
 func _ready() -> void:
+	var _t_build0 := Time.get_ticks_msec()
 	_ensure_geology_loaded()
 	_parse_golden_capture_cli()
 	active_clearing_index = clampi(GameState.active_camp_clearing, 1, CLEARING_SPECS.size())
@@ -306,6 +361,9 @@ func _ready() -> void:
 	_spawn_all_island_primates()
 	_setup_directors_and_hud()
 	_sync_act3_spoiler_gate()
+	_build_time_ms = Time.get_ticks_msec() - _t_build0
+	if _perf_probe_active:
+		print("[PERF-PROBE] build_ms=%d nodes=%d mm_instances=%d obstacle_entries=%d" % [_build_time_ms, get_tree().get_node_count(), _count_multimesh_instances(), _count_obstacle_entries()])
 
 	if GameState.tier4_arsenal_unlocked:
 		_spawn_sanitation_squad()
@@ -376,25 +434,47 @@ func _update_biome_atmosphere_and_region(delta: float) -> void:
 			GameState.reveal_eradication_hud()
 
 		var p := player.global_position
-		var in_marsh_basin: bool = Vector2(p.x + 225.0, p.z - 75.0).length() < 125.0 and p.y < MARSH_WATER_Y + 0.12
-		if in_marsh_basin:
+		if is_in_marsh_reservoir(p.x, p.z) and p.y < MARSH_WATER_Y + 0.12:
 			player.in_marsh_water = true
 
-		# Long-distance Crysis tropical atmospheric perspective (0-42m razor-sharp foreground + clear volcano skyline!)
-		var fog_targets: Dictionary = {1: 0.0014, 2: 0.0048, 3: 0.0068, 4: 0.0110, 5: 0.0195}
-		var fog_begin_targets: Dictionary = {1: 52.0, 2: 36.0, 3: 34.0, 4: 30.0, 5: 22.0}
-		var fog_end_targets: Dictionary = {1: 680.0, 2: 360.0, 3: 320.0, 4: 260.0, 5: 195.0}
+		var sub_id: int = get_sub_biome_id(player.global_position)
+		if sub_id != _current_sub_biome:
+			_current_sub_biome = sub_id
+			if not _discovered_sub_biomes.has(sub_id):
+				_discovered_sub_biomes[sub_id] = true
+				var sub_notes: Dictionary = {
+					6: "Entering Western Mangrove Delta — braided tidal channels and dense stilt-roots ahead. Watch shallow silhouettes.",
+					7: "Entering Eastern Karst Sea-Cliffs — exposed coastal bluffs and Outpost C7 ahead; quiet rest cache, higher raid risk.",
+					8: "Reached Offshore Reef Islet [C6] — quiet supply dock and beacon bluff; expect occasional scouting pressure and tough raids if you dig in.",
+				}
+				if sub_notes.has(sub_id):
+					EventBus.radio_voice_line.emit("VOICE", str(sub_notes[sub_id]), 6.0)
+
+		# Long-distance Crysis tropical atmospheric perspective + 8-biome per-sector Color Grading (G7!)
+		var fog_targets: Dictionary = {1: 0.0014, 2: 0.0044, 3: 0.0058, 4: 0.0092, 5: 0.0155, 6: 0.0052, 7: 0.0024, 8: 0.0013}
+		var fog_begin_targets: Dictionary = {1: 52.0, 2: 38.0, 3: 36.0, 4: 34.0, 5: 28.0, 6: 36.0, 7: 46.0, 8: 54.0}
+		var fog_end_targets: Dictionary = {1: 720.0, 2: 380.0, 3: 340.0, 4: 290.0, 5: 225.0, 6: 360.0, 7: 560.0, 8: 740.0}
 		var sky_targets: Dictionary = {
-			1: Color(0.20, 0.36, 0.38),
-			2: Color(0.12, 0.22, 0.20),
-			3: Color(0.10, 0.18, 0.14),
-			4: Color(0.18, 0.23, 0.27),
-			5: Color(0.16, 0.14, 0.15),
+			1: Color(0.24, 0.42, 0.46),
+			2: Color(0.14, 0.25, 0.22),
+			3: Color(0.12, 0.22, 0.17),
+			4: Color(0.20, 0.26, 0.31),
+			5: Color(0.20, 0.16, 0.16),
+			6: Color(0.18, 0.26, 0.19),
+			7: Color(0.20, 0.34, 0.38),
+			8: Color(0.26, 0.48, 0.50),
 		}
-		_current_fog_density = lerpf(_current_fog_density, float(fog_targets.get(region, 0.003)), clampf(delta * 1.4, 0.0, 1.0))
-		_current_fog_begin = lerpf(_current_fog_begin, float(fog_begin_targets.get(region, 38.0)), clampf(delta * 1.4, 0.0, 1.0))
-		_current_fog_end = lerpf(_current_fog_end, float(fog_end_targets.get(region, 360.0)), clampf(delta * 1.4, 0.0, 1.0))
-		_current_bg_color = _current_bg_color.lerp(sky_targets.get(region, Color(0.14, 0.26, 0.24)), clampf(delta * 1.4, 0.0, 1.0))
+		var grade_b: Dictionary = {1: 1.02, 2: 0.96, 3: 0.98, 4: 1.00, 5: 0.98, 6: 0.97, 7: 1.01, 8: 1.04}
+		var grade_c: Dictionary = {1: 1.08, 2: 1.12, 3: 1.11, 4: 1.09, 5: 1.16, 6: 1.10, 7: 1.08, 8: 1.07}
+		var grade_s: Dictionary = {1: 1.10, 2: 0.94, 3: 1.08, 4: 0.90, 5: 1.12, 6: 0.96, 7: 1.02, 8: 1.14}
+		var t_lrp := clampf(delta * 1.4, 0.0, 1.0)
+		_current_fog_density = lerpf(_current_fog_density, float(fog_targets.get(sub_id, 0.003)), t_lrp)
+		_current_fog_begin = lerpf(_current_fog_begin, float(fog_begin_targets.get(sub_id, 38.0)), t_lrp)
+		_current_fog_end = lerpf(_current_fog_end, float(fog_end_targets.get(sub_id, 360.0)), t_lrp)
+		_current_bg_color = _current_bg_color.lerp(sky_targets.get(sub_id, Color(0.14, 0.26, 0.24)), t_lrp)
+		_current_adj_brightness = lerpf(_current_adj_brightness, float(grade_b.get(sub_id, 1.0)), t_lrp)
+		_current_adj_contrast = lerpf(_current_adj_contrast, float(grade_c.get(sub_id, 1.10)), t_lrp)
+		_current_adj_saturation = lerpf(_current_adj_saturation, float(grade_s.get(sub_id, 1.06)), t_lrp)
 
 	var is_blood_moon := (moon_id == GameState.MOON_PHASE_BLOOD)
 	var night_light_col := Color(0.68, 0.24, 0.20) if is_blood_moon else Color(0.32, 0.44, 0.72)
@@ -426,32 +506,53 @@ func _update_biome_atmosphere_and_region(delta: float) -> void:
 
 	if sky_material != null:
 		var storm_t: float = weather_controller.rain_intensity if weather_controller != null else 0.0
-		var day_top := Color(0.11, 0.36, 0.68).lerp(Color(0.16, 0.19, 0.22), storm_t)
-		var day_hor := Color(0.46, 0.66, 0.72).lerp(Color(0.22, 0.25, 0.27), storm_t)
+		var day_top := Color(0.09, 0.34, 0.68).lerp(Color(0.16, 0.20, 0.24), storm_t)
+		var day_hor := Color(0.46, 0.68, 0.78).lerp(Color(0.24, 0.27, 0.30), storm_t)
 		var night_top := Color(0.06, 0.015, 0.02) if is_blood_moon else Color(0.016, 0.026, 0.052)
-		var night_hor := Color(0.12, 0.03, 0.03) if is_blood_moon else Color(0.032, 0.050, 0.080)
-		var dusk_hor := Color(0.76, 0.42, 0.24)
-		sky_material.sky_top_color = night_top.lerp(day_top, day_f).lerp(Color(0.32, 0.22, 0.34), twi_f * 0.45)
-		sky_material.sky_horizon_color = night_hor.lerp(day_hor, day_f).lerp(dusk_hor, twi_f * 0.68)
-		sky_material.ground_bottom_color = Color(0.008, 0.028, 0.058).lerp(Color(0.020, 0.082, 0.158), day_f)
-		sky_material.ground_horizon_color = night_hor.lerp(day_hor.darkened(0.18), day_f)
-		sky_material.energy_multiplier = lerpf(0.22 * clampf(moon_mult, 0.4, 1.6), lerpf(0.95, 0.55, storm_t), day_f)
+		var night_hor := Color(0.12, 0.03, 0.03) if is_blood_moon else Color(0.032, 0.052, 0.088)
+		var dusk_hor := Color(0.78, 0.44, 0.25)
+		var cur_top := night_top.lerp(day_top, day_f).lerp(Color(0.32, 0.22, 0.34), twi_f * 0.45)
+		var cur_hor := night_hor.lerp(day_hor, day_f).lerp(dusk_hor, twi_f * 0.68)
+		var cur_gbot := Color(0.008, 0.028, 0.058).lerp(Color(0.024, 0.095, 0.175), day_f)
+		sky_material.set_shader_parameter("sky_top_color", cur_top)
+		sky_material.set_shader_parameter("sky_horizon_color", cur_hor)
+		sky_material.set_shader_parameter("ground_horizon_color", cur_hor * 0.94)
+		sky_material.set_shader_parameter("ground_bottom_color", cur_gbot)
+		sky_material.set_shader_parameter("day_factor", day_f)
+		sky_material.set_shader_parameter("twilight_factor", twi_f)
+		sky_material.set_shader_parameter("storm_factor", storm_t)
+		sky_material.set_shader_parameter("cloud_coverage", lerpf(0.44, 0.78, storm_t))
+		sky_material.set_shader_parameter("energy_multiplier", lerpf(0.28 * clampf(moon_mult, 0.4, 1.6), lerpf(1.06, 0.68, storm_t), day_f))
+		if sun_light != null:
+			sky_material.set_shader_parameter("sun_dir", sun_light.global_transform.basis.z.normalized())
+		# Sync outer Pacific ocean skirt directly to live sky horizon color (eliminates dark teal horizon band!)
+		if _ocean_gerstner_mat != null:
+			_ocean_gerstner_mat.set_shader_parameter("horizon_haze_color", cur_hor * lerpf(0.32, 0.95, day_f))
 
 	if world_env != null and world_env.environment != null:
 		var fog_off: bool = spectator_inspector != null and spectator_inspector.fog_suppressed
 		var rain_fog: float = weather_controller.get_visibility_fog_bonus() if weather_controller != null else 0.0
 		var rain_amt: float = weather_controller.rain_intensity if weather_controller != null else 0.0
-		var night_amb: float = clampf(0.10 * moon_mult, 0.05, 0.18)
-		# Calibrated Crysis High-Contrast Ambient Energy (0.24 daylight instead of washed-out 0.62 — SDFGI supplies green canopy bounce!)
-		world_env.environment.ambient_light_energy = lerpf(night_amb, 0.24, day_f)
+		var night_amb: float = clampf(0.11 * moon_mult, 0.06, 0.19)
+		world_env.environment.ambient_light_energy = lerpf(night_amb, 0.34, day_f)
 		world_env.environment.fog_enabled = not fog_off
 		world_env.environment.volumetric_fog_enabled = (not fog_off) and not DisplayServer.get_name().to_lower().contains("headless")
+		for fv: FogVolume in _fog_volumes:
+			if is_instance_valid(fv):
+				fv.visible = (not fog_off)
 		var night_fog_col := Color(0.09, 0.03, 0.03) if is_blood_moon else Color(0.025, 0.035, 0.05)
 		var day_fog_col := _current_bg_color.lightened(0.22).lerp(Color(0.62, 0.42, 0.26), twi_f * 0.40)
 		world_env.environment.fog_light_color = night_fog_col.lerp(day_fog_col, day_f)
-		world_env.environment.fog_depth_begin = maxf(18.0, _current_fog_begin * lerpf(1.0, 0.68, rain_amt) * lerpf(1.0, 0.78, dark_f))
-		world_env.environment.fog_depth_end = maxf(95.0, _current_fog_end * lerpf(1.0, 0.72, rain_amt))
-		world_env.environment.volumetric_fog_density = 0.0 if fog_off else clampf((_current_fog_density + rain_fog) * 0.65, 0.0014, 0.022)
+		var active_cam := get_viewport().get_camera_3d()
+		var aerial_lift: float = 0.0
+		if active_cam != null and active_cam.global_position.y > 120.0:
+			aerial_lift = clampf((active_cam.global_position.y - 120.0) / 380.0, 0.0, 1.0)
+		world_env.environment.fog_depth_begin = maxf(24.0, lerpf(_current_fog_begin, 680.0, aerial_lift) * lerpf(1.0, 0.72, rain_amt) * lerpf(1.0, 0.80, dark_f))
+		world_env.environment.fog_depth_end = maxf(115.0, lerpf(_current_fog_end, 3600.0, aerial_lift) * lerpf(1.0, 0.76, rain_amt))
+		world_env.environment.volumetric_fog_density = 0.0 if fog_off else clampf(lerpf((_current_fog_density + rain_fog) * 0.58, 0.0005, aerial_lift), 0.0004, 0.018)
+		world_env.environment.adjustment_brightness = _current_adj_brightness
+		world_env.environment.adjustment_contrast = _current_adj_contrast
+		world_env.environment.adjustment_saturation = _current_adj_saturation
 
 	_sync_island_pbr_uniforms_and_air(day_f, rain_intensity_now())
 
@@ -483,53 +584,62 @@ func _build_environment_and_lighting() -> void:
 	var env := Environment.new()
 	var is_headless := DisplayServer.get_name().to_lower().contains("headless")
 
-	sky_material = ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color(0.11, 0.36, 0.68)
-	sky_material.sky_horizon_color = Color(0.46, 0.66, 0.72)
-	sky_material.ground_bottom_color = Color(0.03, 0.08, 0.11)
-	sky_material.ground_horizon_color = Color(0.08, 0.24, 0.30)
-	sky_material.sun_angle_max = 20.0
-	sky_material.sun_curve = 0.08
+	sky_material = ShaderMaterial.new()
+	if ResourceLoader.exists("res://shaders/pelagus_sky_atmosphere.gdshader"):
+		sky_material.shader = load("res://shaders/pelagus_sky_atmosphere.gdshader") as Shader
+	# Also match inner/outer Gerstner vertex damping to radial edge so no square seam appears on ocean!
 	var sky := Sky.new()
 	sky.sky_material = sky_material
+	sky.radiance_size = Sky.RADIANCE_SIZE_512
 
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.38
-	env.ambient_light_color = Color(0.15, 0.24, 0.17)
-	env.ambient_light_energy = 0.24
+	env.ambient_light_sky_contribution = 0.48
+	env.ambient_light_color = Color(0.18, 0.28, 0.21)
+	env.ambient_light_energy = 0.34
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_white = 6.2
 
-	# Forward+ Real-Time SDFGI Canopy Bounce + Contact SSAO + SSIL!
+	# G4: Restore Forward+ SSR (dropped from Look-Dev Corner) + SDFGI + SSAO + SSIL!
+	env.ssr_enabled = not is_headless
+	env.ssr_max_steps = 48
+	env.ssr_fade_in = 0.15
+	env.ssr_fade_out = 2.0
+	env.ssr_depth_tolerance = 0.25
 	env.sdfgi_enabled = not is_headless
 	env.sdfgi_use_occlusion = true
 	env.sdfgi_cascades = 6
 	env.sdfgi_min_cell_size = 0.65
-	env.sdfgi_energy = 0.82
-	env.sdfgi_bounce_feedback = 0.45
+	env.sdfgi_energy = 0.88
+	env.sdfgi_bounce_feedback = 0.48
 	env.ssao_enabled = not is_headless
-	env.ssao_radius = 1.35
-	env.ssao_intensity = 2.45
+	env.ssao_radius = 1.25
+	env.ssao_intensity = 1.65
 	env.ssil_enabled = not is_headless
 	env.ssil_radius = 3.5
 	env.ssil_intensity = 1.05
 	env.glow_enabled = not is_headless
-	env.glow_intensity = 0.34
-	env.glow_bloom = 0.04
+	env.glow_intensity = 0.30
+	env.glow_bloom = 0.035
+
+	# G7: Per-Biome Color Grading + Subtle Film-Contrast Curve (Motion Blur strictly BANNED [CUT]!)
+	env.adjustment_enabled = not is_headless
+	env.adjustment_brightness = 1.02
+	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 1.08
 
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = _current_bg_color.lightened(0.20)
-	env.fog_depth_begin = 46.0
-	env.fog_depth_end = 420.0
+	env.fog_depth_begin = 48.0
+	env.fog_depth_end = 460.0
 	env.fog_depth_curve = 1.35
-	env.fog_aerial_perspective = 0.36
+	env.fog_aerial_perspective = 0.40
 	env.volumetric_fog_enabled = not is_headless
-	env.volumetric_fog_density = 0.0028
-	env.volumetric_fog_anisotropy = 0.60
-	env.volumetric_fog_length = 160.0
+	env.volumetric_fog_density = 0.0024
+	env.volumetric_fog_anisotropy = 0.62
+	env.volumetric_fog_length = 210.0
 	world_env.environment = env
 
 	# Calibrated Crysis Auto-Exposure (prevents dark rainforest soil from bleaching into chalky grey!)
@@ -547,17 +657,20 @@ func _build_environment_and_lighting() -> void:
 	if not is_headless:
 		_refl_probe = ReflectionProbe.new()
 		_refl_probe.name = "IslandReflectionProbe"
-		_refl_probe.size = Vector3(3100.0, 460.0, 3100.0)
-		_refl_probe.position = Vector3(0.0, 75.0, 0.0)
+		# Cover full 19 km Pacific ocean horizon so the ±1550m ReflectionProbe box edge NEVER draws a dark square around the island!
+		_refl_probe.size = Vector3(19500.0, 900.0, 19500.0)
+		_refl_probe.position = Vector3(0.0, 120.0, 0.0)
 		_refl_probe.update_mode = ReflectionProbe.UPDATE_ONCE
 		_refl_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
-		_refl_probe.intensity = 0.48
+		_refl_probe.intensity = 0.42
 		add_child(_refl_probe)
 		_build_living_air_particles()
+		_build_localized_fog_volumes()
 
 	sun_light = DirectionalLight3D.new()
 	sun_light.rotation_degrees = Vector3(-48.0, 28.0, 0.0)
 	sun_light.shadow_enabled = true
+	sun_light.light_volumetric_fog_energy = 1.65
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun_light.directional_shadow_max_distance = 260.0
 	add_child(sun_light)
@@ -611,8 +724,8 @@ func _build_seamless_terrain() -> void:
 	var terrain_body := StaticBody3D.new()
 	terrain_body.name = "PelagusTerrain"
 
-	# 1) Native Built-In Jolt `HeightMapShape3D` Collider across all 3.0 km x 3.0 km (~3.9m exact heightfield grid!)
-	var hm_res: int = 769
+	# 1) Native Built-In Jolt `HeightMapShape3D` Collider across all 3.0 km x 3.0 km (~3.2m matching core visual mesh!)
+	var hm_res: int = 939
 	var hm_step: float = (ISLAND_HALF_SIZE * 2.0) / float(hm_res - 1)
 	var hm_data := PackedFloat32Array()
 	hm_data.resize(hm_res * hm_res)
@@ -763,9 +876,10 @@ func _build_rivers_waterfall_volcano_and_lava() -> void:
 	var lower_east_pts: Array[Vector2] = [Vector2(304.0, -58.0), Vector2(355.0, -32.0), Vector2(435.0, -10.0), Vector2(508.0, 1.5)]
 	var west_gorge_pts: Array[Vector2] = [Vector2(-145.0, -262.0), Vector2(-182.0, -195.0), Vector2(-210.0, -110.0), Vector2(-220.0, -40.0), Vector2(-222.0, 16.0)]
 
-	hydro_root.add_child(_build_river_ribbon_mesh("EastUpperRiver", upper_east_pts, 8.5, _waterfall_mat))
-	hydro_root.add_child(_build_river_ribbon_mesh("EastLowerRiver", lower_east_pts, 11.5, _waterfall_mat))
-	hydro_root.add_child(_build_river_ribbon_mesh("WestGorgeRiver", west_gorge_pts, 7.5, _waterfall_mat))
+	var river_mat: Material = _river_flow_mat if _river_flow_mat != null else _waterfall_mat
+	hydro_root.add_child(_build_river_ribbon_mesh("EastUpperRiver", upper_east_pts, 8.5, river_mat))
+	hydro_root.add_child(_build_river_ribbon_mesh("EastLowerRiver", lower_east_pts, 11.5, river_mat))
+	hydro_root.add_child(_build_river_ribbon_mesh("WestGorgeRiver", west_gorge_pts, 7.5, river_mat))
 
 	# 36m Two-Tiered Cascading Waterfall Sheet from Lip (285, 45.8, -96) -> Mid Ledge (293, 27.5, -80) -> Plunge Pool (301, 11.15, -63)!
 	var lip_y := maxf(44.5, sample_height(285.0, -96.0) + 0.35)
@@ -792,21 +906,21 @@ func _build_rivers_waterfall_volcano_and_lava() -> void:
 
 	var wf_mist := CPUParticles3D.new()
 	wf_mist.name = "WaterfallRoaringMistPlume"
-	wf_mist.position = Vector3(299.5, WATERFALL_PLUNGE_WATER_Y + 2.2, -65.0)
-	wf_mist.amount = 44
-	wf_mist.lifetime = 4.2
-	wf_mist.preprocess = 2.0
+	wf_mist.position = Vector3(299.5, WATERFALL_PLUNGE_WATER_Y + 1.8, -68.0)
+	wf_mist.amount = 28
+	wf_mist.lifetime = 3.6
+	wf_mist.preprocess = 1.8
 	wf_mist.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	wf_mist.emission_box_extents = Vector3(8.5, 2.5, 6.5)
-	wf_mist.gravity = Vector3(0.15, 1.35, 0.35)
-	wf_mist.initial_velocity_min = 0.8
-	wf_mist.initial_velocity_max = 2.4
+	wf_mist.emission_box_extents = Vector3(7.0, 1.8, 4.5)
+	wf_mist.gravity = Vector3(0.15, 1.15, 0.25)
+	wf_mist.initial_velocity_min = 0.6
+	wf_mist.initial_velocity_max = 1.8
 	var mq := QuadMesh.new()
-	mq.size = Vector2(7.5, 5.5)
+	mq.size = Vector2(3.2, 2.4)
 	if ResourceLoader.exists("res://shaders/lookdev_soft_wisp.gdshader"):
 		var m_sm := ShaderMaterial.new()
 		m_sm.shader = load("res://shaders/lookdev_soft_wisp.gdshader") as Shader
-		m_sm.set_shader_parameter("wisp_color", Color(0.88, 0.96, 0.96, 0.24))
+		m_sm.set_shader_parameter("wisp_color", Color(0.88, 0.96, 0.96, 0.14))
 		mq.material = m_sm
 	wf_mist.mesh = mq
 	hydro_root.add_child(wf_mist)
@@ -833,8 +947,8 @@ func _build_rivers_waterfall_volcano_and_lava() -> void:
 		for glow_pt: Vector2 in [Vector2(-34.0, -444.0), Vector2(-38.0, -404.0), Vector2(34.0, -424.0)]:
 			var ll := OmniLight3D.new()
 			ll.position = Vector3(glow_pt.x, sample_height(glow_pt.x, glow_pt.y) + 2.8, glow_pt.y)
-			ll.light_color = Color(1.0, 0.38, 0.08)
-			ll.light_energy = 4.2
+			ll.light_color = Color(1.0, 0.34, 0.06)
+			ll.light_energy = 2.8
 			ll.omni_range = 32.0
 			hydro_root.add_child(ll)
 
@@ -1228,13 +1342,11 @@ func _build_dense_jungle_multimeshes_and_canopy() -> void:
 				if y < 158.0 and d_char > 0.22 and rng.randf() < 0.34:
 					var cs := rng.randf_range(0.85, 1.48)
 					charred_xfs.append(Transform3D(Basis.from_euler(tilt).scaled(Vector3(cs, cs, cs)), Vector3(x, y - 0.15, z)))
-					if absf(x) < 650.0 and absf(z) < 650.0:
-						_register_obstacle_collider(Vector3(x, y + 2.4, z), 0.46 * cs, 5.2, false)
+					_register_obstacle_collider(Vector3(x, y + 2.4, z), 0.46 * cs, 5.2, false)
 				elif y < 195.0 and rng.randf() < 0.24:
 					var rs := rng.randf_range(0.75, 1.85)
 					outcrop_xfs.append(Transform3D(Basis.from_euler(Vector3(tilt.x * 2.0, rot_y, tilt.z * 2.0)).scaled(Vector3(rs, rs * rng.randf_range(0.75, 1.25), rs)), Vector3(x, y - 0.12, z)))
-					if absf(x) < 650.0 and absf(z) < 650.0:
-						_register_obstacle_collider(Vector3(x, y + rs * 0.6, z), rs * 1.15, rs * 1.6, true)
+					_register_obstacle_collider(Vector3(x, y + rs * 0.6, z), rs * 1.15, rs * 1.6, true)
 				continue
 
 			# Coastal Coconut Palms & Stilt-Root Pandanus/Mangroves along beaches, estuaries & SE Offshore Islet!
@@ -1243,24 +1355,22 @@ func _build_dense_jungle_multimeshes_and_canopy() -> void:
 				if is_mangrove:
 					var ms := rng.randf_range(1.05, 1.62)
 					mangrove_xfs.append(Transform3D(Basis.from_euler(tilt).scaled(Vector3(ms, ms, ms)), Vector3(x, y - 0.1, z)))
+					_register_obstacle_collider(Vector3(x, y + 2.5, z), 0.56 * ms, 5.0, false)
 				else:
 					var ps := rng.randf_range(0.92, 1.45)
 					palm_xfs.append(Transform3D(Basis.from_euler(Vector3(tilt.x * 1.5, rot_y, tilt.z * 1.5)).scaled(Vector3(ps, ps, ps)), Vector3(x, y - 0.1, z)))
-					if absf(x) < 1050.0 and absf(z) < 850.0:
-						_register_obstacle_collider(Vector3(x, y + 3.2, z), 0.36 * ps, 6.4, false)
+					_register_obstacle_collider(Vector3(x, y + 3.2, z), 0.36 * ps, 6.4, false)
 			elif d_banyan > 0.14 and w_depth < 0.25 and rng.randf() < clampf(d_banyan * 0.96 + 0.14, 0.32, 0.92):
 				if (biome == 4 or (biome == 1 and y < 14.0)) and rng.randf() < 0.38:
 					var bs := rng.randf_range(0.92, 1.38)
 					bamboo_xfs.append(Transform3D(Basis(Vector3.UP, rot_y).scaled(Vector3(bs, bs, bs)), Vector3(x, y - 0.05, z)))
-					if absf(x) < 680.0 and absf(z) < 680.0:
-						_register_obstacle_collider(Vector3(x, y + 2.0, z), 0.46, 4.0, false)
+					_register_obstacle_collider(Vector3(x, y + 2.0, z), 0.46, 4.0, false)
 				else:
 					# Wide 17m-23m Cathedral Banyan umbrella crowns for authentic interlocking Crysis rainforest canopy!
 					var tw := rng.randf_range(1.14, 1.64)
 					var th := rng.randf_range(0.86, 1.34) * (0.80 if biome == 4 else 1.0)
 					banyan_xfs.append(Transform3D(Basis.from_euler(tilt).scaled(Vector3(tw, th, tw)), Vector3(x, y - 0.15, z)))
-					if absf(x) < 720.0 and absf(z) < 720.0 and (gx_i + gz_i) % 2 == 0:
-						_register_obstacle_collider(Vector3(x, y + 3.8, z), 0.68 * tw, 7.6, false)
+					_register_obstacle_collider(Vector3(x, y + 3.8, z), 0.68 * tw, 7.6, false)
 					if biome in [2, 3] and rng.randf() < 0.26 and absf(x) < 680.0 and absf(z) < 680.0:
 						vine_xfs.append(Transform3D(Basis(Vector3.UP, rot_y + 0.8).scaled(Vector3(0.10, 7.5 * th, 0.10)), Vector3(x + rng.randf_range(-2.2, 2.2), y + 7.2 * th, z + rng.randf_range(-2.2, 2.2))))
 
@@ -1453,14 +1563,14 @@ func _build_biome_landmarks() -> void:
 		marsh_water.position = Vector3(-225.0, MARSH_WATER_Y, 75.0)
 	else:
 		var mplane := BoxMesh.new()
-		mplane.size = Vector3(240.0, 0.18, 240.0)
+		mplane.size = Vector3(MARSH_HALF_EXTENT * 2.0, 0.18, MARSH_HALF_EXTENT * 2.0)
 		var mmat := StandardMaterial3D.new()
 		mmat.albedo_color = Color(0.08, 0.18, 0.13, 0.78)
 		mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mmat.roughness = 0.25
 		mplane.material = mmat
 		marsh_water.mesh = mplane
-		marsh_water.position = Vector3(-225.0, MARSH_WATER_Y, 75.0)
+		marsh_water.position = Vector3(MARSH_CENTER.x, MARSH_WATER_Y, MARSH_CENTER.y)
 	add_child(marsh_water)
 
 	var viaduct_root := Node3D.new()
@@ -1555,12 +1665,13 @@ func _build_biome_landmarks() -> void:
 	tower.add_child(tower_light)
 	add_child(tower)
 
-	# --- SECTOR 3: Cliff-Embedded Ribbed Concrete Bio-Containment Cave Portal (+210, 16.0, -55) ---
+	# --- SECTOR 3: Cliff-Embedded Bio-Containment Cave Portal + Natural Sculpted Damp Limestone Rock Floor (+210, 16.0, -55) ---
 	var cave_y := sample_height(210.0, -55.0)
 	var cave := StaticBody3D.new()
 	cave.name = "LimestoneCaveTunnel"
 	cave.position = Vector3(210.0, cave_y, -55.0)
 	var stone := Color(0.18, 0.19, 0.18)
+	var cave_wall_mat: Material = _cave_rock_floor_mat if _cave_rock_floor_mat != null else _geol_cliff_mat
 	for cw: Array in [
 		[Vector3(2.4, 7.2, 29.0), Vector3(-8.4, 3.6, -2.2)],
 		[Vector3(2.4, 7.2, 29.0), Vector3(8.4, 3.6, -2.2)],
@@ -1570,11 +1681,23 @@ func _build_biome_landmarks() -> void:
 		[Vector3(2.0, 5.8, 2.0), Vector3(3.2, 2.9, -9.0)],
 	]:
 		var cw_mi := _make_colored_box(cw[0], stone, cw[1])
-		if _geol_cliff_mat != null:
-			cw_mi.material_override = _geol_cliff_mat
+		if cave_wall_mat != null:
+			cw_mi.material_override = cave_wall_mat
 		cave.add_child(cw_mi)
 		cave.add_child(_make_box_collider(cw[0], cw[1]))
+	# Natural sculpted uneven damp limestone rock cave floor (ZERO manmade concrete slab & ZERO grass inside cave!)
+	_build_natural_cave_rock_floor(cave, "CaveNaturalRockFloor", 8.6, -15.6, 20.2, 0.24, cave_wall_mat, 30301)
 	if not is_headless:
+		# Scatter natural limestone floor rock ledges & damp karst boulders along the tunnel walls
+		var cave_rock_rng := RandomNumberGenerator.new()
+		cave_rock_rng.seed = 30309
+		if ResourceLoader.exists("res://assets/models/geology/angular_jungle_outcrop.glb"):
+			for rk_pos: Vector3 in [
+				Vector3(-6.2, 0.15, 11.5), Vector3(6.4, 0.12, 8.2), Vector3(-6.4, 0.15, 2.5),
+				Vector3(6.0, 0.15, -3.5), Vector3(-5.8, 0.12, -10.8), Vector3(5.6, 0.12, -12.5),
+			]:
+				var r_scl := Vector3(cave_rock_rng.randf_range(0.65, 1.05), cave_rock_rng.randf_range(0.45, 0.78), cave_rock_rng.randf_range(0.70, 1.15))
+				_instantiate_glb_landmark(cave, "res://assets/models/geology/angular_jungle_outcrop.glb", rk_pos, Vector3(0.0, cave_rock_rng.randf() * TAU, 0.0), r_scl, {"*": cave_wall_mat}, true)
 		# Bury the interior chamber completely inside the 62m natural karst cliff massif (flush with the +16.8m concrete portal!)
 		if ResourceLoader.exists("res://assets/models/geology/cliff_embedded_cave_hood.glb"):
 			_instantiate_glb_landmark(cave, "res://assets/models/geology/cliff_embedded_cave_hood.glb", Vector3(0.0, -0.4, 5.4), Vector3.ZERO, Vector3(1.28, 1.32, 1.26), {"*": _geol_cliff_mat}, true)
@@ -1582,11 +1705,17 @@ func _build_biome_landmarks() -> void:
 			_instantiate_glb_landmark(cave, "res://assets/models/island/cave_ribbed_tunnel_portal.glb", Vector3(0.0, -0.05, 16.8), Vector3.ZERO, Vector3.ONE, {"bark": _bark_pbr_mat, "*": _ruin_concrete_mat}, true)
 			_attach_quarantine_placard(cave, Vector3(-6.8, 0.0, 19.8), 14.0, "SECTOR 03 // SUBTERRANEAN CONTAINMENT\nAUTHORIZED BIO-HAZARD ACCESS ONLY")
 			var cave_bounce := OmniLight3D.new()
-			cave_bounce.position = Vector3(0.0, 2.4, 12.0)
-			cave_bounce.light_color = Color(0.94, 0.64, 0.30)
-			cave_bounce.light_energy = 1.45
-			cave_bounce.omni_range = 16.0
+			cave_bounce.position = Vector3(0.0, 2.8, 11.5)
+			cave_bounce.light_color = Color(0.95, 0.66, 0.32)
+			cave_bounce.light_energy = 2.2
+			cave_bounce.omni_range = 20.0
 			cave.add_child(cave_bounce)
+			var cave_deep := OmniLight3D.new()
+			cave_deep.position = Vector3(0.0, 3.6, -4.5)
+			cave_deep.light_color = Color(0.55, 0.72, 0.85)
+			cave_deep.light_energy = 1.65
+			cave_deep.omni_range = 22.0
+			cave.add_child(cave_deep)
 	add_child(cave)
 
 	# --- SECTOR 4: Walkable Suspended Rope Bridge + Sculpted Geological Canyon Cliff Escarpments (ZERO BoxMesh bricks!) ---
@@ -1615,22 +1744,21 @@ func _build_biome_landmarks() -> void:
 			var sy := sample_height(sx, -264.0) - 1.5
 			var yaw := (0.0 if wall_sign < 0.0 else PI) + strata_rng.randf_range(-0.12, 0.12)
 			var scl := Vector3(strata_rng.randf_range(0.95, 1.15), strata_rng.randf_range(0.92, 1.18), 1.0)
-			if not is_headless and ResourceLoader.exists("res://assets/models/geology/canyon_cliff_escarpment_28m.glb"):
+			if ResourceLoader.exists("res://assets/models/geology/canyon_cliff_escarpment_28m.glb"):
 				_instantiate_glb_landmark(strata_root, "res://assets/models/geology/canyon_cliff_escarpment_28m.glb", Vector3(sx, sy, sz), Vector3(0.0, yaw, 0.0), scl, {"*": _geol_cliff_mat}, true)
-			strata_root.add_child(_make_box_collider(Vector3(24.0 * scl.x, 18.0 * scl.y, 6.5), Vector3(sx, sy + 9.0 * scl.y, sz)))
 	add_child(strata_root)
 
-	# --- SECTOR 5: Shattered Geodesic Survey Dome + Cliff-Embedded Heartland Sanctuary Sunshaft Cavern ---
+	# --- SECTOR 5: Shattered Geodesic Survey Dome (scaled <=12m tall, weathered dark steel — Crysis 3 callback!) + Cliff-Embedded Sanctuary Cavern ---
 	if not is_headless and ResourceLoader.exists("res://assets/models/island/caldera_shattered_geodome.glb"):
 		var dome_root := Node3D.new()
 		dome_root.name = "ShatteredCalderaGeodome"
 		add_child(dome_root)
 		for dr: Array in [
-			[Vector3(-34.0, sample_height(-34.0, -396.0) - 0.3, -396.0), Vector3(0.0, 0.28, 0.0)],
-			[Vector3(38.0, sample_height(38.0, -404.0) - 0.3, -404.0), Vector3(0.0, PI - 0.32, 0.0)],
-			[Vector3(-18.0, sample_height(-18.0, -424.0) - 0.3, -424.0), Vector3(0.0, 1.15, 0.0)],
+			[Vector3(-24.0, sample_height(-24.0, -396.0) - 0.35, -396.0), Vector3(0.0, 0.28, 0.0)],
+			[Vector3(24.0, sample_height(24.0, -404.0) - 0.35, -404.0), Vector3(0.0, PI - 0.32, 0.0)],
+			[Vector3(-12.0, sample_height(-12.0, -424.0) - 0.35, -424.0), Vector3(0.0, 1.15, 0.0)],
 		]:
-			_instantiate_glb_landmark(dome_root, "res://assets/models/island/caldera_shattered_geodome.glb", dr[0], dr[1], Vector3.ONE, {"rebar": _ruin_rebar_mat, "*": _volc_cliff_mat}, true)
+			_instantiate_glb_landmark(dome_root, "res://assets/models/island/caldera_shattered_geodome.glb", dr[0], dr[1], Vector3(0.46, 0.44, 0.46), {"rebar": _volc_cliff_mat, "*": _volc_cliff_mat}, true)
 
 	var sanc_y := sample_height(0.0, -475.0)
 	var sanctuary := StaticBody3D.new()
@@ -1651,12 +1779,27 @@ func _build_biome_landmarks() -> void:
 			sw_mi.material_override = _volc_cliff_mat
 		sanctuary.add_child(sw_mi)
 		sanctuary.add_child(_make_box_collider(sw[0], sw[1]))
+	# Natural sculpted dark volcanic basalt rock floor inside Heartland Sanctuary Cave!
+	var sanc_floor_mat: Material = _sanc_rock_floor_mat if _sanc_rock_floor_mat != null else _volc_cliff_mat
+	_build_natural_cave_rock_floor(sanctuary, "SanctuaryNaturalRockFloor", 11.4, -14.2, 17.5, 0.22, sanc_floor_mat, 50501)
 	if not is_headless:
 		# Bury HeartlandSanctuaryCave completely inside the towering northern volcanic crater cliff wall!
 		if ResourceLoader.exists("res://assets/models/geology/cliff_embedded_cave_hood.glb"):
 			_instantiate_glb_landmark(sanctuary, "res://assets/models/geology/cliff_embedded_cave_hood.glb", Vector3(0.0, -0.4, 2.6), Vector3.ZERO, Vector3(1.30, 1.32, 1.24), {"*": _volc_cliff_mat}, true)
 		if ResourceLoader.exists("res://assets/models/island/sanctuary_sunshaft_portal.glb"):
 			_instantiate_glb_landmark(sanctuary, "res://assets/models/island/sanctuary_sunshaft_portal.glb", Vector3(0.0, -0.1, 15.2), Vector3.ZERO, Vector3.ONE, {"*": _volc_cliff_mat}, true)
+		var sanc_fill := OmniLight3D.new()
+		sanc_fill.position = Vector3(0.0, 4.4, 2.5)
+		sanc_fill.light_color = Color(1.0, 0.64, 0.28)
+		sanc_fill.light_energy = 2.8
+		sanc_fill.omni_range = 28.0
+		sanctuary.add_child(sanc_fill)
+		var sanc_entry := OmniLight3D.new()
+		sanc_entry.position = Vector3(0.0, 3.5, 14.0)
+		sanc_entry.light_color = Color(1.0, 0.48, 0.18)
+		sanc_entry.light_energy = 2.1
+		sanc_entry.omni_range = 24.0
+		sanctuary.add_child(sanc_entry)
 	if not is_headless and ResourceLoader.exists("res://shaders/lookdev_godray_shaft.gdshader"):
 		_sanctuary_sunbeam = MeshInstance3D.new()
 		var scyl := CylinderMesh.new()
@@ -1769,7 +1912,7 @@ func _build_survey_ziplines_and_crysis_micro_sites() -> void:
 		{"title": "Cloud-Bamboo Chasm -> Banyan Waterfall Valley", "a": Vector2(-50.0, -196.0), "b": Vector2(126.0, -18.0)},
 		{"title": "Hydro-Dam Ridge -> Crescent Palm Bay", "a": Vector2(-136.0, 152.0), "b": Vector2(-34.0, 358.0)},
 		{"title": "Eastern Karst Sea-Cliff -> Sandbar Causeway", "a": Vector2(598.0, 250.0), "b": Vector2(442.0, 442.0)},
-		{"title": "Caldera Magma Pass -> North Chasm Terrace", "a": Vector2(18.0, -332.0), "b": Vector2(-22.0, -296.0)},
+		{"title": "North Chasm Terrace -> Caldera Magma Pass", "a": Vector2(-22.0, -296.0), "b": Vector2(18.0, -332.0)},
 		{"title": "Offshore Islet Beacon -> Marine Supply Dock", "a": Vector2(946.0, 642.0), "b": Vector2(798.0, 574.0)},
 	]
 	for zs: Dictionary in zip_specs:
@@ -1789,40 +1932,114 @@ func _build_survey_ziplines_and_crysis_micro_sites() -> void:
 	add_child(micro_root)
 	var barge_mats := {"concrete": _ruin_concrete_mat, "*": _ruin_rebar_mat}
 
-	# Micro-Site #1: SE Offshore Reef Islet — Post Bravo Marine Supply Pier, Wrecked Research Boat, Sunken Crates & Cliff Beacon!
-	var dock_y := sample_height(785.0, 565.0)
+	# Micro-Site #1: SE Offshore Reef Islet — Weathered Abandoned Marine Supply Pier (extending over REAL turquoise lagoon water!),
+	# Seabed-Anchored Pilings, Shoreline-Seated Beached Rusted Barge & Weathered Sandbar Causeway Pilings!
+	var shore_pt := Vector3(773.5, 0.0, 559.5)
+	var sea_pt := Vector3(749.5, 0.0, 545.5)
+	var dir_sea := (sea_pt - shore_pt).normalized()
+	var pier_len := shore_pt.distance_to(sea_pt) # ~27.8m extending cleanly out over lagoon water (seabed -0.60m..-1.15m)!
+	var pier_deck_y := 1.12
+	var pier_basis := Basis.looking_at(dir_sea, Vector3.UP)
 	var islet_dock := StaticBody3D.new()
 	islet_dock.name = "OffshoreIsletMarineDock"
-	islet_dock.position = Vector3(785.0, dock_y, 565.0)
-	for dk: Array in [
-		[Vector3(4.2, 0.35, 16.0), Vector3(0.0, 0.55, -5.0)],
-		[Vector3(0.45, 3.2, 0.45), Vector3(-1.8, -0.8, -11.0)],
-		[Vector3(0.45, 3.2, 0.45), Vector3(1.8, -0.8, -11.0)],
-		[Vector3(0.45, 2.6, 0.45), Vector3(-1.8, -0.5, -5.0)],
-		[Vector3(0.45, 2.6, 0.45), Vector3(1.8, -0.5, -5.0)],
-	]:
-		var d_mi := _make_colored_box(dk[0], Color(0.36, 0.35, 0.33), dk[1])
-		if _ruin_concrete_mat != null:
-			d_mi.material_override = _ruin_concrete_mat
-		islet_dock.add_child(d_mi)
-		islet_dock.add_child(_make_box_collider(dk[0], dk[1]))
+	islet_dock.position = shore_pt
+	islet_dock.basis = pier_basis
+
+	var pier_wood_mat := StandardMaterial3D.new()
+	pier_wood_mat.albedo_color = Color(0.34, 0.30, 0.24)
+	pier_wood_mat.roughness = 0.92
+	if not is_headless and ResourceLoader.exists("res://assets/textures/pbr/bark/albedo.jpg"):
+		pier_wood_mat.albedo_texture = _load_tex("res://assets/textures/pbr/bark/albedo.jpg")
+		pier_wood_mat.normal_enabled = true
+		pier_wood_mat.normal_texture = _load_tex("res://assets/textures/pbr/bark/normal.png")
+	var pier_dark_mat := pier_wood_mat.duplicate() as StandardMaterial3D
+	pier_dark_mat.albedo_color = Color(0.22, 0.20, 0.17)
+
+	# Shore approach ramp from dry beach sand (d=0, y=shore_h) smoothly DOWN onto pier deck (d=4.8, y=pier_deck_y)!
+	var shore_h := sample_height(shore_pt.x, shore_pt.z)
+	var ramp_mid_y := (shore_h + pier_deck_y) * 0.5 - 0.10
+	var ramp_pitch := -atan2(pier_deck_y - shore_h, 4.8)
+	var ramp_mi := _make_colored_box(Vector3(3.9, 0.24, 5.4), Color(0.32, 0.28, 0.22), Vector3(0.0, ramp_mid_y, -2.4))
+	ramp_mi.material_override = pier_wood_mat
+	ramp_mi.rotation.x = ramp_pitch
+	islet_dock.add_child(ramp_mi)
+	var ramp_col := _make_box_collider(Vector3(3.9, 0.30, 5.4), Vector3(0.0, ramp_mid_y, -2.4))
+	ramp_col.rotation.x = ramp_pitch
+	islet_dock.add_child(ramp_col)
+
+	# Longitudinal timber stringers & continuous walkable collision slab over water (d=4.4..pier_len)
+	var water_span := pier_len - 4.4
+	var span_mid_z := -(4.4 + water_span * 0.5)
+	for sx_b: float in [-1.55, 0.0, 1.55]:
+		var beam_mi := _make_colored_box(Vector3(0.28, 0.34, water_span), Color(0.22, 0.20, 0.17), Vector3(sx_b, pier_deck_y - 0.22, span_mid_z))
+		beam_mi.material_override = pier_dark_mat
+		islet_dock.add_child(beam_mi)
+	islet_dock.add_child(_make_box_collider(Vector3(4.0, 0.34, water_span), Vector3(0.0, pier_deck_y - 0.05, span_mid_z)))
+
+	# Individual weathered timber pier planks with subtle aged unevenness
+	var pier_rng := RandomNumberGenerator.new()
+	pier_rng.seed = 1042026
+	var n_dock_planks := 34
+	for dpi: int in range(n_dock_planks):
+		var pz_loc := -lerpf(4.6, pier_len - 0.35, float(dpi) / float(n_dock_planks - 1))
+		var pw := pier_rng.randf_range(3.85, 4.10)
+		var dp_mi := _make_colored_box(Vector3(pw, 0.12, 0.56), Color(0.34, 0.30, 0.24), Vector3(pier_rng.randf_range(-0.05, 0.05), pier_deck_y + pier_rng.randf_range(-0.02, 0.02), pz_loc))
+		dp_mi.material_override = pier_wood_mat if (dpi % 3 != 0) else pier_dark_mat
+		dp_mi.rotation = Vector3(pier_rng.randf_range(-0.02, 0.02), pier_rng.randf_range(-0.03, 0.03), pier_rng.randf_range(-0.015, 0.015))
+		islet_dock.add_child(dp_mi)
+
+	# 12 real seabed-anchored weathered timber/concrete pilings (6 pairs every ~4.2m, plunging 1.5m into seabed!)
+	var pier_piling_depths: Array[float] = [5.4, 9.6, 13.8, 18.0, 22.2, 26.8]
+	for p_dist: float in pier_piling_depths:
+		for x_side: float in [-1.82, 1.82]:
+			var loc_p := Vector3(x_side, 0.0, -p_dist)
+			var w_p := shore_pt + pier_basis * loc_p
+			var sb_y := sample_height(w_p.x, w_p.z)
+			var top_y := pier_deck_y + (0.68 if p_dist > 12.0 else 0.35)
+			var bot_y := minf(sb_y - 1.45, -1.8)
+			var p_h := maxf(1.8, top_y - bot_y)
+			var p_mid_y := (top_y + bot_y) * 0.5
+			var pil_mi := _make_colored_cylinder(0.22, 0.26, p_h, Color(0.24, 0.22, 0.19), Vector3(x_side, p_mid_y, -p_dist))
+			pil_mi.name = "PierPiling_%.0f_%s" % [p_dist, "L" if x_side < 0.0 else "R"]
+			pil_mi.material_override = _ruin_concrete_mat if _ruin_concrete_mat != null else pier_dark_mat
+			islet_dock.add_child(pil_mi)
+			islet_dock.add_child(_make_cylinder_collider(0.27, p_h, Vector3(x_side, p_mid_y, -p_dist)))
+
 	if not is_headless:
-		_attach_quarantine_placard(islet_dock, Vector3(1.6, 0.72, 1.5), -145.0, "POST BRAVO MARINE PIER\nSUPPLY VESSEL QUARANTINED")
-		if ResourceLoader.exists("res://assets/models/geology/beached_rusted_barge.glb"):
-			_instantiate_glb_landmark(islet_dock, "res://assets/models/geology/beached_rusted_barge.glb", Vector3(6.8, -1.35, -8.5), Vector3(0.08, 0.42, -0.14), Vector3(0.88, 0.88, 0.88), barge_mats, true)
+		_attach_quarantine_placard(islet_dock, Vector3(2.2, shore_h + 0.1, -1.2), -35.0, "POST BRAVO MARINE PIER\nSUPPLY VESSEL QUARANTINED")
 	micro_root.add_child(islet_dock)
 
-	# Broken Concrete Causeway Pier Remnants along the Wadeable Turquoise Sandbar!
-	for cp_pt: Vector2 in [Vector2(475.0, 462.0), Vector2(548.0, 492.0), Vector2(635.0, 522.0), Vector2(718.0, 548.0)]:
+	# Re-seated Beached Rusted Research Barge cleanly grounded on the wet lagoon shoreline beside the pier (keel 0.25m in sand!)
+	var barge_pos := Vector3(774.5, sample_height(774.5, 546.5) - 0.24, 546.5)
+	var barge_root := Node3D.new()
+	barge_root.name = "BeachedRustedBarge"
+	barge_root.position = barge_pos
+	if not is_headless and ResourceLoader.exists("res://assets/models/geology/beached_rusted_barge.glb"):
+		_instantiate_glb_landmark(barge_root, "res://assets/models/geology/beached_rusted_barge.glb", Vector3.ZERO, Vector3(0.05, -0.78, -0.16), Vector3(0.95, 0.95, 0.95), barge_mats, true)
+	micro_root.add_child(barge_root)
+
+	# Weathered Abandoned Timber & Eroded Concrete Causeway Pilings anchored deep into the Turquoise Sandbar!
+	for cp_i: int in range(4):
+		var cp_pts: Array[Vector2] = [Vector2(475.0, 462.0), Vector2(548.0, 492.0), Vector2(635.0, 522.0), Vector2(718.0, 548.0)]
+		var cp_pt := cp_pts[cp_i]
 		var cpy := sample_height(cp_pt.x, cp_pt.y)
 		var stub := StaticBody3D.new()
-		stub.position = Vector3(cp_pt.x, cpy, cp_pt.y)
-		var s_mi := _make_colored_box(Vector3(2.4, 2.2, 2.4), Color(0.36, 0.37, 0.35), Vector3(0.0, 0.9, 0.0))
-		if _ruin_concrete_mat != null:
-			s_mi.material_override = _ruin_concrete_mat
-		s_mi.rotation_degrees = Vector3(4.0, cp_pt.x * 0.2, -5.0)
-		stub.add_child(s_mi)
-		stub.add_child(_make_box_collider(Vector3(2.4, 2.2, 2.4), Vector3(0.0, 0.9, 0.0)))
+		stub.name = "SandbarCausewayPiling_%d" % cp_i
+		stub.position = Vector3(cp_pt.x, 0.0, cp_pt.y)
+		var pil_top := 1.15 + float(cp_i % 2) * 0.35
+		var pil_bot := cpy - 1.35
+		var pil_h := maxf(1.8, pil_top - pil_bot)
+		for side_off: Vector2 in [Vector2(-1.1, 0.5), Vector2(1.1, -0.5)]:
+			var post_mi := _make_colored_cylinder(0.20, 0.24, pil_h, Color(0.28, 0.25, 0.20), Vector3(side_off.x, (pil_top + pil_bot) * 0.5, side_off.y))
+			post_mi.material_override = _ruin_concrete_mat if _ruin_concrete_mat != null else pier_dark_mat
+			post_mi.rotation_degrees = Vector3(4.5 * (1.0 if side_off.x > 0.0 else -1.0), float(cp_i) * 28.0, -6.0)
+			stub.add_child(post_mi)
+			stub.add_child(_make_cylinder_collider(0.26, pil_h, Vector3(side_off.x, (pil_top + pil_bot) * 0.5, side_off.y)))
+		if cp_i % 2 == 0:
+			var xbar := _make_colored_box(Vector3(2.8, 0.22, 0.26), Color(0.26, 0.22, 0.17), Vector3(0.0, 0.72, 0.0))
+			xbar.material_override = pier_dark_mat
+			xbar.rotation_degrees = Vector3(2.0, -24.0, -5.0)
+			stub.add_child(xbar)
 		micro_root.add_child(stub)
 
 	# Offshore Islet Cliff Beacon Tower at (955, 26.0, 650)
@@ -2563,8 +2780,8 @@ func _step_obstacle_collider_streaming(delta: float) -> void:
 		return
 	_last_obs_chunk = ck
 	var needed: Dictionary = {}
-	for dz: int in range(-2, 3):
-		for dx: int in range(-2, 3):
+	for dz: int in range(-4, 5):
+		for dx: int in range(-4, 5):
 			var k := Vector2i(ck.x + dx, ck.y + dz)
 			needed[k] = true
 			if not _loaded_obstacle_bodies.has(k) and _obstacle_chunks.has(k):
@@ -2682,10 +2899,14 @@ func _init_island_pbr_materials() -> void:
 	if ResourceLoader.exists("res://shaders/lookdev_murky_water.gdshader"):
 		_marsh_water_mat = ShaderMaterial.new()
 		_marsh_water_mat.shader = load("res://shaders/lookdev_murky_water.gdshader") as Shader
-		_marsh_water_mat.set_shader_parameter("pool_center", Vector2(-225.0, 75.0))
-		_marsh_water_mat.set_shader_parameter("pool_radii", Vector2(115.0, 115.0))
+		_marsh_water_mat.set_shader_parameter("pool_center", MARSH_CENTER)
+		_marsh_water_mat.set_shader_parameter("pool_radii", Vector2(MARSH_HALF_EXTENT, MARSH_HALF_EXTENT))
 		_marsh_water_mat.set_shader_parameter("max_pool_depth", 1.75)
 		_marsh_water_mat.set_shader_parameter("use_vertex_depth", true)
+
+	if ResourceLoader.exists("res://shaders/tropical_river_flow.gdshader"):
+		_river_flow_mat = ShaderMaterial.new()
+		_river_flow_mat.shader = load("res://shaders/tropical_river_flow.gdshader") as Shader
 
 	if ResourceLoader.exists("res://shaders/waterfall_cascade.gdshader"):
 		_waterfall_mat = ShaderMaterial.new()
@@ -2708,9 +2929,22 @@ func _init_island_pbr_materials() -> void:
 		_geol_cliff_mat.set_shader_parameter("rock_tint", Color(0.46, 0.49, 0.47))
 		_geol_cliff_mat.set_shader_parameter("moss_amount", 0.68)
 
+		# Dedicated natural damp karst cave rock material (ZERO moss, ZERO manmade concrete look!)
+		_cave_rock_floor_mat = _geol_cliff_mat.duplicate() as ShaderMaterial
+		_cave_rock_floor_mat.set_shader_parameter("rock_tint", Color(0.34, 0.36, 0.35))
+		_cave_rock_floor_mat.set_shader_parameter("moss_amount", 0.0)
+		_cave_rock_floor_mat.set_shader_parameter("weather_wetness", 0.64)
+		_cave_rock_floor_mat.set_shader_parameter("dapple_strength", 0.0)
+
 		_volc_cliff_mat = _geol_cliff_mat.duplicate() as ShaderMaterial
 		_volc_cliff_mat.set_shader_parameter("rock_tint", Color(0.24, 0.24, 0.27))
 		_volc_cliff_mat.set_shader_parameter("moss_amount", 0.05)
+
+		_sanc_rock_floor_mat = _geol_cliff_mat.duplicate() as ShaderMaterial
+		_sanc_rock_floor_mat.set_shader_parameter("rock_tint", Color(0.22, 0.21, 0.24))
+		_sanc_rock_floor_mat.set_shader_parameter("moss_amount", 0.0)
+		_sanc_rock_floor_mat.set_shader_parameter("weather_wetness", 0.48)
+		_sanc_rock_floor_mat.set_shader_parameter("dapple_strength", 0.0)
 		_basalt_rock_mat = _geol_cliff_mat
 
 	# Human Concrete & Rusted Rebar Shader strictly reserved ONLY for human brutalist ruins & barges!
@@ -2905,6 +3139,73 @@ func _make_alpha_liana_mm_mesh() -> ArrayMesh:
 	return m
 
 
+## Builds a natural, organically uneven damp limestone/basalt rock floor inside caves (ZERO concrete slab, ZERO grass poke-through!).
+func _build_natural_cave_rock_floor(parent: Node3D, node_name: String, half_x: float, z_min: float, z_max: float, base_lift: float, rock_mat: Material, rng_seed: int) -> StaticBody3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var nx := 20
+	var nz := 28
+	var grid: Array[Vector3] = []
+	grid.resize((nz + 1) * (nx + 1))
+	for iz: int in range(nz + 1):
+		var vz := float(iz) / float(nz)
+		var lz := lerpf(z_min, z_max, vz)
+		# Feather the cave mouth threshold smoothly down into surrounding natural ground!
+		var mouth_fade := 1.0 - smoothstep(z_max - 3.2, z_max, lz)
+		for ix: int in range(nx + 1):
+			var ux := float(ix) / float(nx)
+			var lx := lerpf(-half_x, half_x, ux)
+			var wall_t := clampf(absf(lx) / maxf(1.0, half_x), 0.0, 1.0)
+			# Rough natural rocky strata undulations: flatter worn central footpath, craggier rock shelves rising near walls!
+			var h_wave := sin(lx * 0.85 + lz * 0.42 + float(rng_seed)) * 0.11 + cos(lx * 1.6 - lz * 0.95) * 0.065 + sin(lz * 2.1 + lx * 1.1) * 0.035
+			var wall_shelf := pow(wall_t, 2.4) * 0.52
+			var ly := lerpf(-0.22, base_lift + h_wave * (0.55 + 0.85 * wall_t) + wall_shelf, mouth_fade)
+			grid[iz * (nx + 1) + ix] = Vector3(lx, ly, lz)
+
+	for iz: int in range(nz):
+		for ix: int in range(nx):
+			var i00 := iz * (nx + 1) + ix
+			var i10 := i00 + 1
+			var i01 := i00 + (nx + 1)
+			var i11 := i01 + 1
+			var u0 := float(ix) / float(nx) * 4.0
+			var u1 := float(ix + 1) / float(nx) * 4.0
+			var v0 := float(iz) / float(nz) * 6.0
+			var v1 := float(iz + 1) / float(nz) * 6.0
+			st.set_uv(Vector2(u0, v0)); st.add_vertex(grid[i00])
+			st.set_uv(Vector2(u1, v0)); st.add_vertex(grid[i10])
+			st.set_uv(Vector2(u1, v1)); st.add_vertex(grid[i11])
+			st.set_uv(Vector2(u0, v0)); st.add_vertex(grid[i00])
+			st.set_uv(Vector2(u1, v1)); st.add_vertex(grid[i11])
+			st.set_uv(Vector2(u0, v1)); st.add_vertex(grid[i01])
+	st.generate_normals()
+	var floor_mesh := st.commit()
+
+	var floor_body := StaticBody3D.new()
+	floor_body.name = node_name
+	floor_body.collision_layer = 1
+	var floor_mi := MeshInstance3D.new()
+	floor_mi.name = node_name + "Mesh"
+	floor_mi.mesh = floor_mesh
+	if rock_mat != null:
+		floor_mi.material_override = rock_mat
+	else:
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = Color(0.24, 0.25, 0.24)
+		sm.roughness = 0.86
+		floor_mi.material_override = sm
+	floor_body.add_child(floor_mi)
+
+	var floor_col := CollisionShape3D.new()
+	floor_col.name = node_name + "Collider"
+	var tri := floor_mesh.create_trimesh_shape()
+	tri.backface_collision = true
+	floor_col.shape = tri
+	floor_body.add_child(floor_col)
+	parent.add_child(floor_body)
+	return floor_body
+
+
 func _build_subdivided_marsh_water_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -2973,6 +3274,29 @@ func _attach_dr_sato_id_badge_visual(log_prop: Node3D) -> void:
 	badge.add_child(photo)
 	var stamp := _make_colored_box(Vector3(0.20, 0.02, 0.045), Color(0.78, 0.16, 0.14), Vector3(0.02, 0.012, 0.08))
 	sheet.add_child(stamp)
+
+
+func _build_localized_fog_volumes() -> void:
+	_fog_volumes.clear()
+	# G6 + Decision #4 Hybrid Crysis-3 Localized Mist / Spray / Chasm / Heat-Haze Volumes (kept compact for 60 FPS @ 1080p!)
+	var specs: Array[Dictionary] = [
+		{"name": "FogVol_S2MarshMist", "pos": Vector3(-225.0, MARSH_WATER_Y + 4.5, 75.0), "size": Vector3(230.0, 9.5, 220.0), "density": 0.011, "albedo": Color(0.62, 0.72, 0.66)},
+		{"name": "FogVol_S3WaterfallSpray", "pos": Vector3(300.0, WATERFALL_PLUNGE_WATER_Y + 12.0, -68.0), "size": Vector3(44.0, 26.0, 44.0), "density": 0.022, "albedo": Color(0.84, 0.94, 0.95)},
+		{"name": "FogVol_S4ChasmSea", "pos": Vector3(-30.0, 72.0, -264.0), "size": Vector3(220.0, 18.0, 54.0), "density": 0.016, "albedo": Color(0.70, 0.78, 0.84)},
+		{"name": "FogVol_S5CalderaHaze", "pos": Vector3(0.0, 64.0, -430.0), "size": Vector3(135.0, 14.0, 125.0), "density": 0.012, "albedo": Color(0.92, 0.56, 0.34)},
+	]
+	for sp: Dictionary in specs:
+		var fv := FogVolume.new()
+		fv.name = str(sp["name"])
+		fv.position = sp["pos"]
+		fv.size = sp["size"]
+		var fm := FogMaterial.new()
+		fm.density = float(sp["density"])
+		fm.albedo = sp["albedo"]
+		fm.edge_fade = 0.35
+		fv.material = fm
+		add_child(fv)
+		_fog_volumes.append(fv)
 
 
 func _build_living_air_particles() -> void:
@@ -3249,6 +3573,25 @@ func _trigger_broken_hope_sanctuary_state() -> void:
 # PELAGUS 2.0 — 10-SHOT F4 AERIAL + GROUND FORWARD+ VERIFICATION RENDERER
 # ==============================================================================
 
+func _count_obstacle_entries() -> int:
+	var n: int = 0
+	for k: Variant in _obstacle_chunks.keys():
+		n += (_obstacle_chunks[k] as Array).size()
+	return n
+
+
+func _count_multimesh_instances() -> int:
+	var total: int = 0
+	var stack: Array[Node] = [self]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MultiMeshInstance3D and (cur as MultiMeshInstance3D).multimesh != null:
+			total += (cur as MultiMeshInstance3D).multimesh.instance_count
+		for ch: Node in cur.get_children():
+			stack.append(ch)
+	return total
+
+
 func _parse_golden_capture_cli() -> void:
 	var all_args: PackedStringArray = OS.get_cmdline_args()
 	all_args.append_array(OS.get_cmdline_user_args())
@@ -3258,6 +3601,10 @@ func _parse_golden_capture_cli() -> void:
 			if not _golden_capture_dir.is_empty():
 				DirAccess.make_dir_recursive_absolute(_golden_capture_dir)
 				_golden_capture_active = true
+		elif arg.begins_with("--golden-mode="):
+			_golden_capture_mode = arg.trim_prefix("--golden-mode=").strip_edges().to_lower()
+		elif arg == "--perf-probe":
+			_perf_probe_active = true
 
 
 func _begin_golden_capture_mode() -> void:
@@ -3282,6 +3629,9 @@ func _begin_golden_capture_mode() -> void:
 	_golden_cam.far = 11000.0
 	add_child(_golden_cam)
 	_golden_cam.current = true
+	_golden_pass_idx = 1 if _golden_capture_mode == "fog_on" else 0
+	_perf_frame_samples_ms.clear()
+	_last_frame_usec = Time.get_ticks_usec()
 	_stage_golden_biome_shot(0)
 
 
@@ -3379,6 +3729,12 @@ func _stage_golden_biome_shot(step: int) -> void:
 			cam_pos = Vector3(12.0, sample_height(0.0, -475.0) + 12.5, -424.0)
 			look_pt = Vector3(0.0, sample_height(0.0, -475.0) + 5.5, -478.0)
 
+	if _golden_capture_mode == "both":
+		suppress_fog = (_golden_pass_idx == 0)
+	elif _golden_capture_mode == "fog_on":
+		suppress_fog = false
+	elif _golden_capture_mode == "fog_off":
+		suppress_fog = true
 	if spectator_inspector != null:
 		spectator_inspector.fog_suppressed = suppress_fog
 	# Guarantee camera is strictly above local ground terrain (never clipped inside a hill!)
@@ -3393,6 +3749,12 @@ func _stage_golden_biome_shot(step: int) -> void:
 
 
 func _step_golden_capture_frames() -> void:
+	var now_us := Time.get_ticks_usec()
+	if _last_frame_usec > 0:
+		var dt_ms := float(now_us - _last_frame_usec) * 0.001
+		if dt_ms > 0.1 and dt_ms < 500.0:
+			_perf_frame_samples_ms.append(dt_ms)
+	_last_frame_usec = now_us
 	if _golden_capture_wait > 0:
 		_golden_capture_wait -= 1
 		return
@@ -3410,11 +3772,34 @@ func _step_golden_capture_frames() -> void:
 	]
 	var img := get_viewport().get_texture().get_image()
 	if img != null:
-		var out_file := _golden_capture_dir.path_join(filenames[_golden_capture_step])
+		var sub_name := "fog_off" if _golden_pass_idx == 0 else "fog_on"
+		var out_dir := _golden_capture_dir.path_join(sub_name) if _golden_capture_mode == "both" else _golden_capture_dir
+		DirAccess.make_dir_recursive_absolute(out_dir)
+		var out_file := out_dir.path_join(filenames[_golden_capture_step])
 		img.save_png(out_file)
 		print("[GOLDEN-CAPTURE] Saved %s (%dx%d)" % [out_file, img.get_width(), img.get_height()])
 	if _golden_capture_step + 1 < filenames.size():
 		_stage_golden_biome_shot(_golden_capture_step + 1)
+	elif _golden_capture_mode == "both" and _golden_pass_idx == 0:
+		_golden_pass_idx = 1
+		_stage_golden_biome_shot(0)
 	else:
-		print("[GOLDEN-CAPTURE] All 10 Pelagus 2.0 golden frames captured cleanly.")
+		var avg_ms: float = 0.0
+		if not _perf_frame_samples_ms.is_empty():
+			for v: float in _perf_frame_samples_ms:
+				avg_ms += v
+			avg_ms /= float(_perf_frame_samples_ms.size())
+		var manifest := {
+			"mode": _golden_capture_mode,
+			"build_ms": _build_time_ms,
+			"nodes": get_tree().get_node_count(),
+			"mm_instances": _count_multimesh_instances(),
+			"obstacle_entries": _count_obstacle_entries(),
+			"avg_frame_ms": snappedf(avg_ms, 0.01),
+		}
+		var mf := FileAccess.open(_golden_capture_dir.path_join("capture_manifest.json"), FileAccess.WRITE)
+		if mf != null:
+			mf.store_string(JSON.stringify(manifest, "\t"))
+			mf.close()
+		print("[GOLDEN-CAPTURE] Completed (%s) avg_frame_ms=%.2f mm_instances=%d" % [_golden_capture_mode, avg_ms, int(manifest["mm_instances"])])
 		get_tree().quit(0)

@@ -62,9 +62,9 @@ float sample_seabed_height(vec2 world_xz) {
 	vec4 g = textureLod(geology_data_tex, uv, 0.0);
 	float h_norm = (g.r * 255.0 * 256.0 + g.g * 255.0) / 65535.0;
 	float raw_h = h_norm * height_span + height_min;
-	// Smoothly blend edge of 1500m data box to -28m deep ocean so outer skirt is 100% seamless!
-	float edge_box = max(abs(world_xz.x), abs(world_xz.y));
-	return mix(raw_h, -28.0, smoothstep(1320.0, 1435.0, edge_box));
+	// Smoothly blend edge of 1500m data box radially to -28m deep ocean (zero square border seam!)
+	float edge_r = length(world_xz);
+	return mix(raw_h, -28.0, smoothstep(1120.0, 1450.0, edge_r));
 }
 
 void gerstner_wave(vec2 pos, vec2 dir, float steepness, float wavelength, float t, inout vec3 disp, inout vec3 tangent, inout vec3 binormal) {
@@ -125,12 +125,14 @@ void fragment() {
 		float water_depth = max(0.0, -seabed_y);
 		float cam_dist = length(v_world_pos.xz - INV_VIEW_MATRIX[3].xz);
 
-		// Multi-scale wind chop capillary wave normals across the entire 19 km ocean (boosted slightly outside 1,350m to match Gerstner Fresnel!)
-		float outer_boost = mix(1.0, 1.55, smoothstep(1150.0, 1420.0, max(abs(v_world_pos.x), abs(v_world_pos.z))));
-		float chop_fade = (1.0 - smoothstep(2200.0, 7800.0, cam_dist) * 0.75) * outer_boost;
-		vec2 uv0 = v_world_pos.xz * 0.045 + vec2(TIME * 0.022, -TIME * 0.031);
-		vec2 uv1 = v_world_pos.xz * 0.24 + vec2(TIME * 0.045, -TIME * 0.062);
-		vec2 uv2 = v_world_pos.xz * 0.82 + vec2(-TIME * 0.058, TIME * 0.039);
+		// Multi-scale wind chop capillary wave normals rotated by irrational angles (zero XZ grid tiling & zero +-1440m border jump!)
+		float chop_fade = 1.0 - smoothstep(2600.0, 8200.0, cam_dist) * 0.72;
+		mat2 r0 = mat2(vec2(0.875, 0.485), vec2(-0.485, 0.875));
+		mat2 r1 = mat2(vec2(0.391, 0.920), vec2(-0.920, 0.391));
+		mat2 r2 = mat2(vec2(0.755, -0.656), vec2(0.656, 0.755));
+		vec2 uv0 = (r0 * v_world_pos.xz) * 0.041 + vec2(TIME * 0.022, -TIME * 0.031);
+		vec2 uv1 = (r1 * v_world_pos.xz) * 0.19 + vec2(TIME * 0.045, -TIME * 0.062);
+		vec2 uv2 = (r2 * v_world_pos.xz) * 0.61 + vec2(-TIME * 0.058, TIME * 0.039);
 		float c0 = noise2(uv0) - 0.5;
 		float c1 = noise2(uv1) - 0.5;
 		float c2 = noise2(uv2) - 0.5;
@@ -171,9 +173,9 @@ void fragment() {
 		vec3 water_lit = mix(col, vec3(0.14, 0.30, 0.42), fresnel * 0.44);
 		vec3 final_col = mix(water_lit, foam_color, total_foam);
 
-		// Smooth distant horizon atmospheric blend out at 4.5-9.0 km so ocean melts seamlessly into the Pacific sky!
-		float hor_t = smoothstep(3800.0, 8800.0, cam_dist);
-		final_col = mix(final_col, horizon_haze_color * 0.45, hor_t * 0.65);
+		// Smooth distant horizon atmospheric blend out at 2.2-8.4 km so ocean melts seamlessly into the Rayleigh/Mie sky!
+		float hor_t = smoothstep(2200.0, 8400.0, cam_dist);
+		final_col = mix(final_col, horizon_haze_color, hor_t * 0.94);
 
 		ALBEDO = final_col;
 		ROUGHNESS = mix(mix(0.05, 0.12, weather_wetness), 0.74, total_foam);

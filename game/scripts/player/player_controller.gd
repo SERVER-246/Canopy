@@ -114,6 +114,7 @@ func _ready() -> void:
 		interact_ray.collision_mask = 3
 	if flashlight_node != null:
 		flashlight_node.visible = false
+		flashlight_node.light_volumetric_fog_energy = 3.6
 	if camera != null:
 		viewmodel = WeaponViewmodel.new()
 		camera.add_child(viewmodel)

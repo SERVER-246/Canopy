@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_back, depth_draw_opaque;
+render_mode cull_disabled, depth_draw_opaque;
 
 // Pelagus 2.0 Stripe-Free Triplanar Geological Rock, Sea-Cliff, Karst Escarpment & Basalt Outcrop Shader
 // - True 3-axis world-space triplanar PBR projection (zero UV stretching on 45m sheer cliffs!)
@@ -64,7 +64,8 @@ void fragment() {
 		ROUGHNESS = 0.92;
 		METALLIC = 0.0;
 	} else {
-		vec3 aw = pow(abs(v_world_normal), vec3(4.0));
+		vec3 face_n = FRONT_FACING ? v_world_normal : -v_world_normal;
+		vec3 aw = pow(abs(face_n), vec3(4.0));
 		aw /= max(aw.x + aw.y + aw.z, 0.0001);
 
 		float scale = 0.19;
@@ -115,15 +116,15 @@ void fragment() {
 		// Subtle canopy leaf-dapple on jungle outcrops
 		float dapple = mix(1.0, mix(0.74, 1.16, fbm2(v_world_pos.xz * 0.25 + vec2(TIME * 0.12))), dapple_strength * (1.0 - volc_t));
 
-		ALBEDO = max(col * dapple, vec3(0.0055, 0.0078, 0.0088));
-		AO = mix(1.0, r_orm.r, 0.88);
-		AO_LIGHT_AFFECT = 0.65;
-		ROUGHNESS = clamp(mix(r_orm.g * 0.94, 0.86, moss_mask) - total_wet * 0.52, 0.12, 0.95);
+		ALBEDO = max(col * dapple, vec3(0.024, 0.028, 0.030));
+		AO = mix(1.0, r_orm.r, 0.72);
+		AO_LIGHT_AFFECT = 0.48;
+		ROUGHNESS = clamp(mix(r_orm.g * 0.94, 0.86, moss_mask) - total_wet * 0.52, 0.14, 0.95);
 		SPECULAR = mix(0.40, 0.86, total_wet);
 		METALLIC = 0.0;
 
 		vec3 p_nrm = mix(tri_nrm, vec3(moss_n.x, 0.0, moss_n.y), moss_mask * 0.65);
-		vec3 world_n = normalize(v_world_normal + p_nrm * 0.55);
+		vec3 world_n = normalize(face_n + p_nrm * 0.48);
 		NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);
 	}
 }

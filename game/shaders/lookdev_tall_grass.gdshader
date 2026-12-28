@@ -78,20 +78,27 @@ void fragment() {
 		ROUGHNESS = 0.90;
 		BACKLIGHT = vec3(0.0);
 	} else {
-		vec3 hue_var = mix(vec3(0.90, 0.96, 0.85), vec3(1.12, 1.04, 0.90), v_blade_seed);
-		vec3 col = tex.rgb * hue_var;
-		float dapple = mix(1.0, 0.68 + 0.52 * smoothstep(-0.4, 0.6, sin(v_world_pos.x * 0.45 + TIME * 0.7) * cos(v_world_pos.z * 0.42 - TIME * 0.6)), dapple_strength);
+		// Flip normal on back-facing crossed cards so grass never shows solid black silhouettes!
+		if (!FRONT_FACING) {
+			NORMAL = -NORMAL;
+		}
+		// Subtle hue & warmth variance + soft root-to-tip chlorophyll gradient (base >= ~52% of tip lum, ZERO black rectangles!)
+		vec3 hue_var = mix(vec3(0.88, 0.98, 0.82), vec3(1.16, 1.06, 0.84), v_blade_seed);
+		vec3 root_tint = vec3(0.11, 0.17, 0.065);
+		vec3 lit_tex = mix(root_tint, tex.rgb * 1.18, smoothstep(0.0, 0.58, v_height_t));
+		vec3 col = lit_tex * hue_var;
+		float dapple = mix(1.0, 0.72 + 0.44 * smoothstep(-0.4, 0.6, sin(v_world_pos.x * 0.45 + TIME * 0.7) * cos(v_world_pos.z * 0.42 - TIME * 0.6)), dapple_strength);
 		col *= dapple;
-		col = mix(col, col * 1.22, v_wake_amount * 0.18 * v_height_t);
+		col = mix(col, col * 1.20, v_wake_amount * 0.18 * v_height_t);
 
 		vec3 world_view = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
-		float into_sun = pow(clamp(dot(world_view, normalize(sun_dir_world)), 0.0, 1.0), 2.4);
+		float into_sun = pow(clamp(dot(world_view, normalize(sun_dir_world)), 0.0, 1.0), 2.2);
 
-		ALBEDO = max(col, vec3(0.048, 0.068, 0.052));
-		ROUGHNESS = clamp(mix(0.54, 0.18, weather_wetness) - v_height_t * 0.06, 0.15, 0.76);
-		SPECULAR = mix(0.48, 0.82, weather_wetness);
+		ALBEDO = max(col, vec3(0.055, 0.088, 0.042));
+		ROUGHNESS = clamp(mix(0.56, 0.22, weather_wetness) - v_height_t * 0.06, 0.18, 0.78);
+		SPECULAR = mix(0.42, 0.76, weather_wetness);
 		NORMAL_MAP = texture(grass_normal_tex, UV).rgb;
-		NORMAL_MAP_DEPTH = 1.25;
-		BACKLIGHT = col * vec3(1.45, 1.60, 0.72) * mix(0.30, 1.30, into_sun) * (0.25 + 0.75 * v_height_t);
+		NORMAL_MAP_DEPTH = 0.85;
+		BACKLIGHT = col * vec3(1.38, 1.54, 0.68) * mix(0.32, 1.25, into_sun) * (0.35 + 0.65 * v_height_t);
 	}
 }

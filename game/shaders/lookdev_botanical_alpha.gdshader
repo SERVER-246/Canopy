@@ -59,15 +59,18 @@ void fragment() {
 		ROUGHNESS = 0.90;
 		BACKLIGHT = vec3(0.0);
 	} else {
-		vec3 col = tex.rgb * color_tint * mix(1.0, 0.80, weather_wetness);
+		if (!FRONT_FACING) {
+			NORMAL = -NORMAL;
+		}
+		vec3 col = tex.rgb * color_tint * mix(1.0, 0.84, weather_wetness);
 		vec3 world_view = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
 		float into_sun = pow(clamp(dot(world_view, normalize(sun_dir_world)), 0.0, 1.0), 2.2);
 
-		ALBEDO = max(col, vec3(0.040, 0.058, 0.042));
-		ROUGHNESS = clamp(mix(0.56, 0.18, weather_wetness), 0.15, 0.78);
-		SPECULAR = mix(0.48, 0.85, weather_wetness);
+		ALBEDO = max(col, vec3(0.052, 0.078, 0.052));
+		ROUGHNESS = clamp(mix(0.56, 0.22, weather_wetness), 0.18, 0.78);
+		SPECULAR = mix(0.45, 0.80, weather_wetness);
 		NORMAL_MAP = texture(foliage_normal_tex, UV).rgb;
-		NORMAL_MAP_DEPTH = 1.35;
-		BACKLIGHT = col * vec3(1.45, 1.65, 0.75) * mix(0.30, 1.25, into_sun);
+		NORMAL_MAP_DEPTH = 1.05;
+		BACKLIGHT = col * vec3(1.45, 1.65, 0.75) * mix(0.36, 1.25, into_sun);
 	}
 }

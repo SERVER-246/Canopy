@@ -60,7 +60,8 @@ func _ready() -> void:
 
 	_canvas_drawer = _MapCanvasControl.new()
 	_canvas_drawer.owner_panel = self
-	_canvas_drawer.custom_minimum_size = Vector2(764, 436)
+	_canvas_drawer.custom_minimum_size = Vector2(440, 440)
+	_canvas_drawer.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_canvas_drawer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(_canvas_drawer)
 
@@ -76,8 +77,8 @@ func _ready() -> void:
 func _ensure_archipelago_topography_textures() -> void:
 	if _land_mask_tex_paper != null and _land_mask_tex_digital != null:
 		return
-	var w := 192
-	var h := 144
+	var w := 256
+	var h := 256
 	var img_p := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var img_d := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	for py: int in range(h):
@@ -159,8 +160,8 @@ func _world_to_map(wx: float, wz: float, rect_size: Vector2) -> Vector2:
 func _draw_map_contents(ctrl: Control) -> void:
 	_ensure_archipelago_topography_textures()
 	var sz := ctrl.size
-	if sz.x < 10.0:
-		sz = Vector2(824, 462)
+	if sz.x < 10.0 or absf(sz.x - sz.y) > 4.0:
+		sz = Vector2(440, 440)
 	var font := ThemeDB.fallback_font
 
 	var bg_tex := _land_mask_tex_digital if is_digital_camp_mode else _land_mask_tex_paper
@@ -200,12 +201,21 @@ func _draw_map_contents(ctrl: Control) -> void:
 
 	# Clean non-overlapping Archipelago Region Labels
 	if font != null:
-		ctrl.draw_string(font, _world_to_map(-145.0, 565.0, sz), "S1 CRESCENT PALM LAGOON", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ink_col)
-		ctrl.draw_string(font, _world_to_map(705.0, 745.0, sz), "OFFSHORE REEF ISLET", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, ink_col)
-		ctrl.draw_string(font, _world_to_map(-820.0, 85.0, sz), "S2 HYDRO-DAM & MANGROVE DELTA", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ink_col)
-		ctrl.draw_string(font, _world_to_map(255.0, -135.0, sz), "S3 BANYAN VALLEY & 36M FALLS", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ink_col)
-		ctrl.draw_string(font, _world_to_map(-620.0, -245.0, sz), "S4 CLOUD-BAMBOO GORGE", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ink_col)
-		ctrl.draw_string(font, _world_to_map(-165.0, -765.0, sz), "S5 MT. PELAGUS VOLCANO (226M)", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.96, 0.44, 0.22) if is_digital_camp_mode else Color(0.45, 0.16, 0.12))
+		ctrl.draw_string(font, _world_to_map(-145.0, 565.0, sz), "S1 LAGOON", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, ink_col)
+		ctrl.draw_string(font, _world_to_map(735.0, 745.0, sz), "S8 ISLET", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, ink_col)
+		ctrl.draw_string(font, _world_to_map(-1020.0, 260.0, sz), "S6 MANGROVE", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ink_col)
+		ctrl.draw_string(font, _world_to_map(-420.0, 70.0, sz), "S2 DAM", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, ink_col)
+		ctrl.draw_string(font, _world_to_map(185.0, -135.0, sz), "S3 FALLS", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, ink_col)
+		ctrl.draw_string(font, _world_to_map(520.0, 120.0, sz), "S7 KARST", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ink_col)
+		ctrl.draw_string(font, _world_to_map(-580.0, -245.0, sz), "S4 GORGE", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, ink_col)
+		ctrl.draw_string(font, _world_to_map(-210.0, -765.0, sz), "S5 MT. PELAGUS", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.96, 0.44, 0.22) if is_digital_camp_mode else Color(0.45, 0.16, 0.12))
+		# 500m graphic scale bar (exact isotropic projection!)
+		var bar_p0 := Vector2(12.0, sz.y - 16.0)
+		var bar_len := (500.0 / (2.0 * MAP_WORLD_EXTENT)) * sz.x
+		ctrl.draw_line(bar_p0, bar_p0 + Vector2(bar_len, 0.0), ink_col, 2.5)
+		ctrl.draw_line(bar_p0 + Vector2(0.0, -4.0), bar_p0 + Vector2(0.0, 4.0), ink_col, 2.0)
+		ctrl.draw_line(bar_p0 + Vector2(bar_len, -4.0), bar_p0 + Vector2(bar_len, 4.0), ink_col, 2.0)
+		ctrl.draw_string(font, bar_p0 + Vector2(bar_len + 6.0, 4.0), "500m", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, ink_col)
 
 	# Draw all 7 Clearing Nodes [C1-C7] + Active Camp Pin (zero label collisions!)
 	var c_offsets: Array[Vector2] = [

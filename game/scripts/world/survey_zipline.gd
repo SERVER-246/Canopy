@@ -10,7 +10,10 @@ const CABLE_ATTACH_HEIGHT_M: float = 4.05
 var zipline_title: String = "Highland Survey Cable"
 var start_ground_pos: Vector3 = Vector3.ZERO
 var end_ground_pos: Vector3 = Vector3.ZERO
+var start_attach_h: float = CABLE_ATTACH_HEIGHT_M
+var end_attach_h: float = CABLE_ATTACH_HEIGHT_M
 var cable_sag_m: float = 1.85
+var cable_ridge_lift_m: float = 0.0
 
 var _active_rider: PlayerController = null
 var _ride_t: float = 0.0
@@ -24,6 +27,22 @@ func setup_zipline(title: String, from_ground: Vector3, to_ground: Vector3, conc
 	position = from_ground
 	_cable_len = maxf(1.0, start_ground_pos.distance_to(end_ground_pos))
 	cable_sag_m = clampf(_cable_len * 0.016, 0.9, 3.2)
+	start_attach_h = CABLE_ATTACH_HEIGHT_M
+	end_attach_h = CABLE_ATTACH_HEIGHT_M
+	cable_ridge_lift_m = 0.0
+	# Terrain-profile the chord across 64 samples so cable & rider ALWAYS stay >= 3.2m above ground!
+	var max_deficit: float = 0.0
+	for s_i: int in range(1, 64):
+		var u := float(s_i) / 64.0
+		var p_chord := (start_ground_pos + Vector3(0.0, start_attach_h, 0.0)).lerp(end_ground_pos + Vector3(0.0, end_attach_h, 0.0), u)
+		var y_sag := p_chord.y - sin(u * PI) * cable_sag_m
+		var gh := PelagusIslandBuilder.sample_height(p_chord.x, p_chord.z)
+		var w_sin := maxf(0.16, sin(u * PI))
+		var deficit := (gh + 4.2) - y_sag
+		if deficit > 0.0:
+			max_deficit = maxf(max_deficit, deficit / w_sin)
+	if max_deficit > 0.0:
+		cable_ridge_lift_m = minf(max_deficit, 95.0)
 	add_to_group("survey_ziplines")
 	collision_layer = 1
 
@@ -114,10 +133,10 @@ func _build_catenary_cable_mesh(steel_mat: Material) -> void:
 
 func sample_cable_world_point(t: float) -> Vector3:
 	var u := clampf(t, 0.0, 1.0)
-	var a := start_ground_pos + Vector3(0.0, CABLE_ATTACH_HEIGHT_M, 0.0)
-	var b := end_ground_pos + Vector3(0.0, CABLE_ATTACH_HEIGHT_M, 0.0)
+	var a := start_ground_pos + Vector3(0.0, start_attach_h, 0.0)
+	var b := end_ground_pos + Vector3(0.0, end_attach_h, 0.0)
 	var pt := a.lerp(b, u)
-	pt.y -= sin(u * PI) * cable_sag_m
+	pt.y += sin(u * PI) * (cable_ridge_lift_m - cable_sag_m)
 	return pt
 
 

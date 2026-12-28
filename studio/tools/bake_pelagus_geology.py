@@ -287,14 +287,18 @@ def build_archipelago(res: int = 1537):
     inland_water = np.zeros_like(H, dtype=np.float32)
     lava_mask = np.zeros_like(H, dtype=np.float32)
 
-    # A) Sector 4 Highland Chasm along z = -264 (spanned by HighlandRopeBridge at x = -30!)
+    # A) Sector 4 Highland Chasm along z = -264 (spanned by HighlandRopeBridge at x = -30 -> >=22m deep gorge, near-level rims!)
     chasm_x = smoothstep_np(-260.0, -195.0, X) * smoothstep_np(185.0, 115.0, X)
-    chasm_z = 1.0 - smoothstep_np(6.5, 28.0, np.abs(Z + 264.0 + np.sin(X * 0.025) * 3.5))
-    # Keep x = -30 bridge anchors crisp!
-    chasm_z_exact = 1.0 - smoothstep_np(6.5, 27.0, np.abs(Z + 264.0))
-    bridge_zone = np.exp(-(((X + 30.0) / 24.0) ** 2))
+    chasm_z = 1.0 - smoothstep_np(8.0, 25.0, np.abs(Z + 264.0 + np.sin(X * 0.025) * 3.5))
+    chasm_z_exact = 1.0 - smoothstep_np(9.0, 23.0, np.abs(Z + 264.0))
+    bridge_zone = np.exp(-(((X + 30.0) / 30.0) ** 2))
+    # Level south (-30, -234) and north (-30, -294) bridge abutments cleanly near ~84m before carving the sheer 26m chasm!
+    abut_s = np.exp(-(((X + 30.0) / 22.0) ** 2 + ((Z + 234.0) / 14.0) ** 2))
+    abut_n = np.exp(-(((X + 30.0) / 22.0) ** 2 + ((Z + 294.0) / 14.0) ** 2))
+    H = H * (1.0 - abut_s * 0.85) + 84.5 * (abut_s * 0.85)
+    H = H * (1.0 - abut_n * 0.85) + 86.2 * (abut_n * 0.85)
     chasm_cut = chasm_x * (chasm_z * (1.0 - bridge_zone) + chasm_z_exact * bridge_zone)
-    H -= chasm_cut * 26.0
+    H -= chasm_cut * 32.0
 
     # B) Sector 2 Flooded Hydro-Dam Reservoir around (-225, +75) + Braided Western Mangrove Channels
     marsh_d = np.hypot((X + 225.0) * 0.92, Z - 75.0)
@@ -316,23 +320,30 @@ def build_archipelago(res: int = 1537):
         H = np.where(m_carve > 0.01, H * (1.0 - m_carve * 0.88) + target_bed * (m_carve * 0.88), H)
         inland_water = np.maximum(inland_water, m_carve * (1.0 - smoothstep_np(0.75, 0.98, mt)))
 
-    # C) East Karst Highland River -> 36m Two-Tiered Cliff Waterfall (+285, -92) -> Plunge Pool -> Eastern Cove (515, 0)
+    # C) East Karst Highland River -> REAL 36m Two-Tiered Cliff Waterfall (+285, -96) -> Plunge Pool (302, -62) -> Eastern Cove (520, 2)
     east_river_pts = [
-        (45.0, -252.0), (145.0, -205.0), (235.0, -145.0), (285.0, -96.0),  # Upper highland gorge
+        (45.0, -252.0), (145.0, -205.0), (235.0, -145.0), (285.0, -96.0),  # Upper highland gorge (lip at ert ~ 0.51!)
         (298.0, -64.0), (355.0, -32.0), (435.0, -10.0), (520.0, 2.0),      # Lower banyan valley -> sea cove!
     ]
+    # Guarantee a towering 46m karst plateau shelf behind the waterfall lip so the cliff truly drops ~36m!
+    lip_plateau = np.exp(-(((X - 245.0) / 86.0) ** 2 + ((Z + 135.0) / 68.0) ** 2))
+    lip_edge_cut = smoothstep_np(-98.0, -76.0, Z + (X - 285.0) * 0.35)
+    H = H + lip_plateau * (1.0 - lip_edge_cut) * 32.0
     erd, ert = dist_to_polyline(X, Z, east_river_pts)
     er_carve = 1.0 - smoothstep_np(5.5, 19.0, erd)
-    # Sharp 36m vertical waterfall step around ert == 0.46 ((285, -96) -> (298, -64))!
-    upper_bed = 56.0 - smoothstep_np(0.0, 0.44, ert) * 10.0   # 56m -> 46m lip
-    lower_bed = 10.5 - smoothstep_np(0.49, 1.0, ert) * 12.0   # 10.5m plunge pool -> -1.5m sea cove
-    wf_step = smoothstep_np(0.44, 0.49, ert)
+    # Exact segment t for (285, -96) is ~0.510 and (298, -64) is ~0.573 — fire the 36m drop STRICTLY between them!
+    upper_bed = 56.0 - smoothstep_np(0.0, 0.505, ert) * 10.2   # 56m -> 45.8m lip!
+    lower_bed = 9.8 - smoothstep_np(0.575, 1.0, ert) * 11.4    # 9.8m plunge pool -> -1.6m sea cove
+    wf_step = smoothstep_np(0.505, 0.568, ert)
     river_bed_y = upper_bed * (1.0 - wf_step) + lower_bed * wf_step
     H = np.where(er_carve > 0.01, np.minimum(H, H * (1.0 - er_carve) + river_bed_y * er_carve), H)
-    # Deep emerald waterfall plunge pool at (+302, -62)
+    # Deep emerald waterfall plunge pool strictly south-east of the lip at (+302, -62)
     plunge_d = np.hypot(X - 302.0, Z + 62.0)
-    plunge_m = 1.0 - smoothstep_np(11.0, 24.0, plunge_d)
+    plunge_m = 1.0 - smoothstep_np(11.0, 23.0, plunge_d)
     H = np.where(plunge_m > 0.01, H * (1.0 - plunge_m) + 9.2 * plunge_m, H)
+    # Enforce lip elevation right at (285, -96) >= 44.5m so the waterfall curtain sits flush on solid rock!
+    lip_exact = np.exp(-(((X - 285.0) / 14.0) ** 2 + ((Z + 96.0) / 12.0) ** 2))
+    H = np.where(lip_exact > 0.05, H * (1.0 - lip_exact * 0.92) + 45.2 * (lip_exact * 0.92), H)
     inland_water = np.maximum(inland_water, np.maximum(er_carve * (1.0 - smoothstep_np(0.88, 1.0, ert)), plunge_m))
 
     # D) West Gorge River feeding from Chasm (-140, -262) -> Sector 2 Dam Reservoir (-210, +25)
@@ -342,11 +353,56 @@ def build_archipelago(res: int = 1537):
     H = np.where(wr_carve > 0.01, np.minimum(H, H * (1.0 - wr_carve) + wr_bed * wr_carve), H)
     inland_water = np.maximum(inland_water, wr_carve)
 
-    # E) Iterative Thermal/Slope Drainage Smoothing on Mid-Slopes while sharpening Rocky Ridges
-    gy, gx = np.gradient(H, 3000.0 / (res - 1))
-    slope_mag = np.hypot(gx, gy)
-    erosion_gullies = (1.0 - fbm_2d(X + gx * 12.0, Z + gy * 12.0, 0.018, 3, 909, ridged=True)) * np.clip(slope_mag, 0.0, 1.2)
-    H -= erosion_gullies * 1.65 * smoothstep_np(2.0, 18.0, H)
+    # E) REAL Iterative Hydraulic Stream-Power & Thermal Talus Erosion Pass (Jet 1/6 — sharp ridges, branching gullies & crater talus!)
+    cell_m = 3000.0 / (res - 1)
+    # Protect flat caldera combat floor, clearings, waterfall lip/plunge, bridge abutments, and ocean seabed
+    erode_mask = (
+        smoothstep_np(2.5, 16.0, H)
+        * smoothstep_np(64.0, 92.0, np.hypot(X, Z + 430.0))
+        * (1.0 - np.exp(-(((X + 30.0) / 36.0) ** 2 + ((Z + 234.0) / 18.0) ** 2)))
+        * (1.0 - np.exp(-(((X + 30.0) / 36.0) ** 2 + ((Z + 294.0) / 18.0) ** 2)))
+        * (1.0 - np.exp(-(((X - 285.0) / 22.0) ** 2 + ((Z + 96.0) / 20.0) ** 2)))
+        * (1.0 - np.exp(-(((X - 302.0) / 28.0) ** 2 + ((Z + 62.0) / 26.0) ** 2)))
+    )
+    # Vectorized multi-iteration thermal talus relaxation + hydraulic gully incision (24 coupled iterations!)
+    talus_thresh = cell_m * 0.72
+    water_flux = np.ones_like(H, dtype=np.float32)
+    ridged_micro = fbm_2d(X, Z, 0.036, 3, 1909, ridged=True)
+    for it in range(24):
+        n_up = np.roll(H, -1, axis=0)
+        n_dn = np.roll(H, 1, axis=0)
+        n_lf = np.roll(H, 1, axis=1)
+        n_rt = np.roll(H, -1, axis=1)
+        min_nb = np.minimum(np.minimum(n_up, n_dn), np.minimum(n_lf, n_rt))
+        max_drop = np.maximum(0.0, H - min_nb)
+        mean_nb = (n_up + n_dn + n_lf + n_rt) * 0.25
+
+        # Thermal talus: slough excess material downslope from over-steep cliffs into rocky debris fans
+        talus_excess = np.maximum(0.0, max_drop - talus_thresh)
+        d_talus = -talus_excess * 0.22 + np.maximum(0.0, (mean_nb - H) - talus_thresh * 0.6) * 0.10
+
+        # Hydraulic stream-power gully incision along steepest descent + branching noise seed
+        gy, gx = np.gradient(H, cell_m)
+        slope_mag = np.hypot(gx, gy)
+        # Advect small drainage water pulse one step down-gradient (multi-step flow accumulation!)
+        sx_off = np.clip((gx * -0.8).astype(np.int32), -1, 1)
+        sz_off = np.clip((gy * -0.8).astype(np.int32), -1, 1)
+        laplacian = mean_nb - H
+        concavity = np.maximum(0.0, laplacian)
+        water_flux = np.clip(0.86 * water_flux + 0.14 * (1.0 + concavity * 2.8), 0.5, 4.2)
+        if it % 4 == 0:
+            # Periodic directional smear simulates runoff gathering inside chutes
+            water_flux = (water_flux + np.roll(water_flux, 1, axis=0) * 0.25 + np.roll(water_flux, -1, axis=0) * 0.25 + np.roll(water_flux, 1, axis=1) * 0.25 + np.roll(water_flux, -1, axis=1) * 0.25) / 2.0
+        incision = np.minimum(water_flux * np.clip(slope_mag, 0.0, 1.35) * (0.45 + 0.85 * (1.0 - ridged_micro)), 0.85)
+        H += (d_talus - incision * 0.18) * erode_mask
+
+    # Fine pyroclastic & karst ridge cragginess on high volcano cone & chasm walls (breaks up smooth bowls!)
+    volc_wall = smoothstep_np(75.0, 150.0, H) * erode_mask
+    crag_hi = (fbm_2d(X, Z, 0.024, 4, 2111, ridged=True) - 0.35) * 9.5 + (fbm_2d(X, Z, 0.068, 3, 2221, ridged=True) - 0.4) * 3.2
+    H += crag_hi * volc_wall
+    # Preserve Mt. Pelagus iconic >195m crater rim silhouette at (-25, -650) after thermal talus relaxation!
+    rim_boost_post = np.exp(-(((np.hypot(X + 25.0, Z + 715.0) - 68.0) / 30.0) ** 2)) * 22.0
+    H += rim_boost_post
 
     # F) Sector 5 Open Molten Lava Channels + Breached Crater Magma Pool (strictly inside flat r < 60m caldera floor!)
     # Twin flanking magma rivers leave the central Sanctuary obsidian causeway (x ~ 0) walkable & spanned by basalt bridges!

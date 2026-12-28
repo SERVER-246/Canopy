@@ -35,8 +35,8 @@ const ALPHA_LAIR_ANCHORS: Dictionary = {
 	"siamang": Vector3(-58.0, 0.0, 305.0),
 	"white_cheeked_gibbon": Vector3(68.0, 0.0, 295.0),
 	"bornean_orangutan": Vector3(-240.0, 14.3, 55.0), # Top of 16m Marsh Radio Tower!
-	"sumatran_orangutan": Vector3(-182.0, 12.0, 92.0), # High Strangler-Fig Crown!
-	"bonobo": Vector3(-218.0, 0.0, 84.0),              # Flooded Marsh Ruins Matriarchal Troop!
+	"sumatran_orangutan": Vector3(-135.0, 12.0, 118.0), # High Strangler-Fig Crown on dry east dam bank!
+	"bonobo": Vector3(-156.0, 0.0, 178.0),              # Flooded Marsh South Overlook Dry Bank!
 	"common_chimpanzee": Vector3(118.0, 0.0, -48.0),
 	"western_chimpanzee": Vector3(210.0, 0.0, -60.0),  # Deep inside Dark Limestone Cave!
 	"tapanuli_orangutan": Vector3(-26.0, 0.0, -298.0), # Overlooking Highland Rope Bridge!

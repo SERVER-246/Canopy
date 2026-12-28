@@ -9,6 +9,8 @@ extends Node
 const SILENT_RAID_HEAT_THRESHOLD: float = 22.0
 const SILENT_RAID_PLAYER_AWAY_DIST_M: float = 35.0
 const SILENT_RAID_COOLDOWN_SEC: float = 90.0
+const OUTPOST_RAID_COOLDOWN_SEC: float = 62.0
+const OUTPOST_CLEARINGS: Array[int] = [6, 7]
 
 const SIEGE_CAPTAIN_UNLOCK_SEC: float = 180.0 # 3 minutes survival before Raid Captains appear!
 const SIEGE_RAIDER_INTERVAL_SEC: float = 28.0
@@ -80,32 +82,39 @@ func step_director(delta: float) -> void:
 
 	var dist_from_camp := player.global_position.distance_to(camp_ref.global_position)
 	var heat := IslandBlackboard.base_heat
-	var effective_threshold := SILENT_RAID_HEAT_THRESHOLD * (0.7 if GameState.is_night() else 1.0)
+	var is_outpost := GameState.active_camp_clearing in OUTPOST_CLEARINGS
+	var effective_threshold := SILENT_RAID_HEAT_THRESHOLD * (0.7 if GameState.is_night() else 1.0) * (0.78 if is_outpost else 1.0)
 
-	if dist_from_camp >= SILENT_RAID_PLAYER_AWAY_DIST_M and heat >= effective_threshold:
+	if (dist_from_camp >= SILENT_RAID_PLAYER_AWAY_DIST_M or is_outpost) and heat >= effective_threshold:
 		launch_silent_raid()
 
 
 func launch_silent_raid() -> Array[PrimateAgent]:
-	_raid_cooldown = SILENT_RAID_COOLDOWN_SEC
+	var is_outpost := GameState.active_camp_clearing in OUTPOST_CLEARINGS
+	_raid_cooldown = OUTPOST_RAID_COOLDOWN_SEC if is_outpost else SILENT_RAID_COOLDOWN_SEC
 	GameState.set_camp_perimeter_calm(false)
 	var raiders: Array[PrimateAgent] = []
+	var max_raiders := 4 if is_outpost else 3
 
 	# Fixes Flaw A1 ("Monkey Radio"): ONLY local provoked/courier-alerted apes within 145m of Forward Camp
-	# can raid! An Orangutan 350m away in another biome never magically learns you spilled blood at camp!
+	# can raid! C6/C7 offshore/karst outposts draw slightly tougher & more frequent anti-cheese raids (Decision #2).
 	var is_open_island := is_inside_tree() and get_tree().current_scene is PelagusIslandBuilder
 	for node: Node in get_tree().get_nodes_in_group("primates"):
 		if node is PrimateAgent:
 			var ape: PrimateAgent = node
 			if ape.state != PrimateAgent.AIState.PATROL_NATURAL or ape.is_passive_wounded or ape.is_alpha:
 				continue
-			if ape.global_position.distance_to(camp_ref.global_position) > 145.0:
+			if ape.global_position.distance_to(camp_ref.global_position) > (185.0 if is_outpost else 145.0):
 				continue
 			if is_open_island and not IslandBlackboard.is_species_provoked_at(ape.species_id, ape.global_position) and not ape.alerted_by_courier:
 				continue
 			ape.begin_silent_camp_raid(camp_ref)
+			if is_outpost and raiders.is_empty():
+				# One veteran flanker per outpost raid — tense and tough, never impossible!
+				ape.max_hp *= 1.22
+				ape.current_hp = minf(ape.max_hp, ape.current_hp * 1.22)
 			raiders.append(ape)
-			if raiders.size() >= 3:
+			if raiders.size() >= max_raiders:
 				break
 
 	EventBus.silent_raid_started.emit(GameState.current_sector, raiders)

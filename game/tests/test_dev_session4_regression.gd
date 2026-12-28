@@ -348,12 +348,22 @@ func _test_stage1b_full_island_rollout_contracts(scene_tree: SceneTree, game_sta
 	# 2) Solid-vs-Soft Jolt Physics Contract + 10-Vial Physical Cryo-Cooler + Ecological Trails
 	var strata := island.get_node_or_null("HighlandRavineStrata")
 	assert_true(strata is StaticBody3D, "Stage1B: HighlandRavineStrata upgraded to solid Jolt StaticBody3D")
-	var strata_colliders := 0
+	var strata_boxes := 0
+	var strata_trimesh := 0
 	if strata != null:
-		for ch: Node in strata.get_children():
-			if ch is CollisionShape3D:
-				strata_colliders += 1
-	assert_true(strata_colliders >= 30, "Stage1B: HighlandRavineStrata attaches solid Jolt BoxShape3D colliders (%d)" % strata_colliders)
+		var s_stack: Array[Node] = [strata]
+		while not s_stack.is_empty():
+			var s_cur: Node = s_stack.pop_back()
+			if s_cur is CollisionShape3D:
+				var s_sh := (s_cur as CollisionShape3D).shape
+				if s_sh is BoxShape3D:
+					strata_boxes += 1
+				elif s_sh is ConcavePolygonShape3D:
+					strata_trimesh += 1
+			for s_ch: Node in s_cur.get_children():
+				s_stack.append(s_ch)
+	assert_eq(strata_boxes, 0, "Stage1B: HighlandRavineStrata has ZERO invisible BoxShape3D wall hacks")
+	assert_true(strata_trimesh >= 24, "Stage1B: HighlandRavineStrata attaches real GLB ConcavePolygonShape3D trimeshes (%d)" % strata_trimesh)
 	assert_eq(island.camp.cryo_cooler._vial_meshes.size(), 10, "Stage1B: CryoCooler builds 10 physical glass sample vial tubes")
 	assert_true(island._trail_ecology_sites.size() >= 12, "Stage1B: Ecological trail storytelling props deployed along mud footpaths")
 

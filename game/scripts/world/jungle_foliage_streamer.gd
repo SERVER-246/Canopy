@@ -651,6 +651,14 @@ func _is_excluded_pad_or_trail(x: float, z: float) -> bool:
 		var pp: Vector3 = pad["pos"]
 		if Vector2(x - pp.x, z - pp.z).length() < float(pad["r_flat"]) + 2.0:
 			return true
+	# Exclude LimestoneCaveTunnel & HeartlandSanctuaryCave interiors so grass never pokes through natural cave rock floors!
+	if x >= 196.0 and x <= 224.0 and z >= -76.0 and z <= -34.0:
+		return true
+	if x >= -16.0 and x <= 16.0 and z >= -495.0 and z <= -455.0:
+		return true
+	# Exclude HighlandRopeBridge deck corridor & abutments so ferns don't poke through wooden planks!
+	if absf(x + 30.0) < 4.2 and z >= -298.0 and z <= -228.0:
+		return true
 	# Keep narrow winding animal mud footpaths readable through thick brush!
 	var trail_wave: float = sin(z * 0.028) * 18.0
 	if absf(x - trail_wave) < 2.2 and z > -330.0 and z < 395.0:

@@ -150,11 +150,13 @@ void fragment() {
 		vec3 forest_floor = mix(dark_humus, emerald_moss, smoothstep(0.24, 0.68, n_detail + splat.g * 0.25 + w_marsh * 0.18));
 		forest_floor = mix(forest_floor, mix(rck_raw * vec3(0.36, 0.42, 0.36), emerald_moss, smoothstep(0.32, 0.70, n_detail)), w_high * 0.55);
 
-		// Volcanic obsidian ash, pyroclastic black basalt & warm sulfur crust strictly on high cone & inner caldera!
+		// Volcanic obsidian ash, pyroclastic basalt ribs & warm sulfur crust strictly on high cone & inner caldera!
 		float high_volc = clamp(max(1.0 - smoothstep(130.0, 215.0, length(v_world_pos.xz - vec2(0.0, -430.0))), smoothstep(88.0, 132.0, v_world_pos.y) * w_volc), 0.0, 1.0);
-		vec3 volc_ash = mix(rck_raw * vec3(0.105, 0.102, 0.115), mud_raw * vec3(0.088, 0.084, 0.094), n_detail);
+		float volc_grain = fbm2(v_world_pos.xz * 0.52 + vec2(v_world_pos.y * 0.18));
+		float volc_strata = 0.78 + 0.42 * noise2(vec2(v_world_pos.y * 0.58 + n_macro * 5.0, volc_grain * 3.0));
+		vec3 volc_ash = mix(rck_raw * vec3(0.145, 0.138, 0.152), mud_raw * vec3(0.095, 0.090, 0.102), n_detail) * volc_strata;
 		float sulfur = high_volc * smoothstep(0.68, 0.90, n_detail) * (1.0 - smoothstep(30.0, 95.0, length(v_world_pos.xz - vec2(0.0, -430.0))));
-		volc_ash = mix(volc_ash, vec3(0.32, 0.26, 0.12), sulfur * 0.42);
+		volc_ash = mix(volc_ash, vec3(0.30, 0.24, 0.11), sulfur * 0.36);
 
 		vec3 col = mix(forest_floor, volc_ash, high_volc);
 		vec3 nrm = mix(lit_nrm, rck_nrm, high_volc);
@@ -183,12 +185,12 @@ void fragment() {
 		nrm = normalize(mix(nrm, mud_nrm, trail_mask));
 		orm = mix(orm, mud_orm, trail_mask);
 
-		// Tidal shoreline swash wetness, river/marsh bank soak, and boot-rut puddles
+		// Tidal shoreline swash wetness, river/marsh bank soak, and soft organic boot-rut puddles (zero blocky bright patches!)
 		float tide_soak = (1.0 - smoothstep(-0.3, 0.95, v_world_pos.y)) * smoothstep(-3.0, -0.1, v_world_pos.y);
 		float river_soak = inland_water * 0.90;
-		float rut = smoothstep(0.48, 0.78, noise2(v_world_pos.xz * 1.85)) * trail_mask;
-		float rain_pools = weather_wetness * 0.42 * smoothstep(0.54, 0.80, n_detail) * (1.0 - slope_rock);
-		float puddle_mask = clamp(max(max(tide_soak * 0.92, river_soak), rut * (0.45 + 0.55 * weather_wetness)) + rain_pools, 0.0, 1.0);
+		float rut = smoothstep(0.42, 0.84, fbm2(v_world_pos.xz * 1.15 + n_macro * 2.0)) * trail_mask;
+		float rain_pools = weather_wetness * 0.36 * smoothstep(0.44, 0.86, n_detail * 0.6 + n_macro * 0.4) * (1.0 - slope_rock);
+		float puddle_mask = clamp(max(max(tide_soak * 0.92, river_soak), rut * (0.38 + 0.55 * weather_wetness)) + rain_pools, 0.0, 1.0);
 
 		col *= mix(1.0, 0.56, puddle_mask * 0.74 + weather_wetness * 0.22);
 		vec3 t_nrm = mix(nrm, vec3(0.0, 0.0, 1.0), puddle_mask * 0.82);
@@ -214,12 +216,12 @@ void fragment() {
 		float leaf_gaps = smoothstep(0.36, 0.68, fbm2(canopy_uv + sway));
 		float dapple = mix(1.0, mix(0.54, 1.24, leaf_gaps), dapple_strength * canopy_cover);
 
-		// Strict #101512 shadow floor in LINEAR shader color space (sRGB ~0.07 -> linear ~0.006, zero pale sage wash!)
-		ALBEDO = max(col * dapple, vec3(0.0055, 0.0082, 0.0062));
+		// Strict #101512 shadow floor in LINEAR shader color space + smooth macro brightness break-up
+		ALBEDO = max(col * dapple, vec3(0.011, 0.015, 0.012));
 		EMISSION = crack_glow;
-		AO = mix(1.0, orm.r, 0.88);
-		AO_LIGHT_AFFECT = 0.65;
-		ROUGHNESS = clamp(mix(orm.g * 0.95, 0.12, puddle_mask) - weather_wetness * 0.20, 0.10, 0.95);
+		AO = mix(1.0, orm.r, 0.82);
+		AO_LIGHT_AFFECT = 0.58;
+		ROUGHNESS = clamp(mix(orm.g * 0.94, 0.14, puddle_mask) - weather_wetness * 0.18, 0.12, 0.95);
 		SPECULAR = mix(0.40, 0.88, puddle_mask);
 		METALLIC = 0.0;
 
