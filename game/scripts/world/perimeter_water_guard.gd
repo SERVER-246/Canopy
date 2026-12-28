@@ -1,12 +1,12 @@
 class_name PerimeterWaterGuard
 extends Node3D
 
-## Implements Locked A8: Deep Island Ocean Perimeter + Aethelgard Contract Termination Chopper.
-## Replaces void falls (BUG-18) with a diegetic island boundary:
-## - Entering deep waters (`|x| > 72m` or `|z| > 72m`) slows movement and triggers a 10s
-##   corporate radio warning to return to dry land.
-## - Ignoring the warning for 10s OR swimming past `±88m` dispatches an overhead Aethelgard
-##   Security Helicopter that terminates the contract and eliminates the deserter (Ending 3).
+## Implements Locked A8 & Pelagus 2.0 Living Tropical Pacific Ocean + Bathymetric Containment Perimeter:
+## - In Pelagus 2.0 (`use_archipelago_bathymetry = true`), renders a 10 km x 10 km nested multi-ring
+##   Gerstner Coral-Reef & Breaking Surf Ocean (`tropical_ocean_gerstner.gdshader`) and triggers
+##   deep-water desertion warnings ONLY in deep open ocean (`seabed_y < -3.6m`), allowing free wading
+##   across shallow coral lagoons & the Southeast Sandbar Causeway out to the Offshore Reef Islet!
+## - In standalone arena unit tests (`use_archipelago_bathymetry = false`), preserves exact radial/box bounds.
 
 const LAND_HALF_EXTENT: float = 72.0
 const HARD_DESERTION_EXTENT: float = 88.0
@@ -14,11 +14,13 @@ const WATER_OUTER_EXTENT: float = 150.0
 const WARNING_DURATION_SEC: float = 10.0
 
 @export var use_radial_boundary: bool = false
+@export var use_archipelago_bathymetry: bool = false
 @export var land_extent: float = LAND_HALF_EXTENT
 @export var hard_desertion_extent: float = HARD_DESERTION_EXTENT
 @export var water_outer_extent: float = WATER_OUTER_EXTENT
 @export var water_surface_y: float = -0.35
 
+var ocean_shader_material: ShaderMaterial = null
 var in_warning_zone: bool = false
 var warning_countdown_sec: float = WARNING_DURATION_SEC
 var chopper_dispatched: bool = false
@@ -31,30 +33,106 @@ func _ready() -> void:
 
 
 func _build_deep_water_ring() -> void:
-	# Deep ocean surface surrounding the playable dry landmass
+	var is_headless := DisplayServer.get_name().to_lower().contains("headless")
 	var water_mesh := MeshInstance3D.new()
 	water_mesh.name = "DeepOceanSurface"
-	var plane := BoxMesh.new()
-	plane.size = Vector3(water_outer_extent * 2.0, 0.4, water_outer_extent * 2.0)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.03, 0.11, 0.18, 0.92)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.roughness = 0.2
-	plane.material = mat
-	water_mesh.mesh = plane
-	water_mesh.position = Vector3(0.0, water_surface_y, 0.0)
+	water_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	if use_archipelago_bathymetry and not is_headless and ocean_shader_material != null:
+		water_mesh.mesh = _build_nested_archipelago_ocean_mesh()
+		water_mesh.material_override = ocean_shader_material
+		water_mesh.extra_cull_margin = 16.0
+		water_mesh.position = Vector3(0.0, water_surface_y, 0.0)
+	else:
+		var plane := BoxMesh.new()
+		plane.size = Vector3(water_outer_extent * 2.0, 0.4, water_outer_extent * 2.0)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.03, 0.11, 0.18, 0.92)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.roughness = 0.2
+		plane.material = mat
+		water_mesh.mesh = plane
+		water_mesh.position = Vector3(0.0, water_surface_y, 0.0)
 	add_child(water_mesh)
 
-	# Solid seabed beneath deep waters so player wades/swims instead of falling into an infinite void!
+	# Safety deep-ocean floor backup below swimming depth (only outside island terrain or below -3.5m)
 	var seabed := StaticBody3D.new()
 	seabed.name = "DeepOceanSeabed"
 	var coll := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(water_outer_extent * 2.0, 1.0, water_outer_extent * 2.0)
 	coll.shape = shape
-	coll.position = Vector3(0.0, water_surface_y - 1.15, 0.0)
+	var floor_y := (water_surface_y - 4.5) if use_archipelago_bathymetry else (water_surface_y - 1.15)
+	coll.position = Vector3(0.0, floor_y, 0.0)
 	seabed.add_child(coll)
 	add_child(seabed)
+
+
+func _build_nested_archipelago_ocean_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var nrm := Vector3.UP
+
+	# 1) High-resolution inner archipelago ocean & lagoon grid (-1440..+1440m at 16m spacing -> smooth Gerstner surf!)
+	var inner_ext: float = 1440.0
+	var cells: int = 180
+	var step_m: float = (inner_ext * 2.0) / float(cells)
+	for iz: int in range(cells):
+		var z0 := -inner_ext + float(iz) * step_m
+		var z1 := z0 + step_m
+		for ix: int in range(cells):
+			var x0 := -inner_ext + float(ix) * step_m
+			var x1 := x0 + step_m
+			st.set_normal(nrm); st.add_vertex(Vector3(x0, 0.0, z0))
+			st.set_normal(nrm); st.add_vertex(Vector3(x1, 0.0, z0))
+			st.set_normal(nrm); st.add_vertex(Vector3(x1, 0.0, z1))
+			st.set_normal(nrm); st.add_vertex(Vector3(x0, 0.0, z0))
+			st.set_normal(nrm); st.add_vertex(Vector3(x1, 0.0, z1))
+			st.set_normal(nrm); st.add_vertex(Vector3(x0, 0.0, z1))
+
+	# 2) Outer 19 km x 19 km Pacific horizon skirt (-9600..+9600m subdivided collar around +-1440m — zero horizon drop-off!)
+	var rings: Array[float] = [1440.0, 1850.0, 2450.0, 3400.0, 5200.0, 9600.0]
+	var segs: int = 48
+	for ri: int in range(rings.size() - 1):
+		var r_in := rings[ri]
+		var r_out := rings[ri + 1]
+		for side: int in range(4):
+			for s: int in range(segs):
+				var t0 := -1.0 + 2.0 * (float(s) / float(segs))
+				var t1 := -1.0 + 2.0 * (float(s + 1) / float(segs))
+				var p00: Vector3
+				var p10: Vector3
+				var p01: Vector3
+				var p11: Vector3
+				match side:
+					0: # North (-Z)
+						p00 = Vector3(t0 * r_in, 0.0, -r_in)
+						p10 = Vector3(t1 * r_in, 0.0, -r_in)
+						p01 = Vector3(t0 * r_out, 0.0, -r_out)
+						p11 = Vector3(t1 * r_out, 0.0, -r_out)
+					1: # South (+Z)
+						p00 = Vector3(t1 * r_in, 0.0, r_in)
+						p10 = Vector3(t0 * r_in, 0.0, r_in)
+						p01 = Vector3(t1 * r_out, 0.0, r_out)
+						p11 = Vector3(t0 * r_out, 0.0, r_out)
+					2: # East (+X)
+						p00 = Vector3(r_in, 0.0, t0 * r_in)
+						p10 = Vector3(r_in, 0.0, t1 * r_in)
+						p01 = Vector3(r_out, 0.0, t0 * r_out)
+						p11 = Vector3(r_out, 0.0, t1 * r_out)
+					_: # West (-X)
+						p00 = Vector3(-r_in, 0.0, t1 * r_in)
+						p10 = Vector3(-r_in, 0.0, t0 * r_in)
+						p01 = Vector3(-r_out, 0.0, t1 * r_out)
+						p11 = Vector3(-r_out, 0.0, t0 * r_out)
+				st.set_normal(nrm); st.add_vertex(p00)
+				st.set_normal(nrm); st.add_vertex(p01)
+				st.set_normal(nrm); st.add_vertex(p11)
+				st.set_normal(nrm); st.add_vertex(p00)
+				st.set_normal(nrm); st.add_vertex(p11)
+				st.set_normal(nrm); st.add_vertex(p10)
+
+	return st.commit()
 
 
 func _physics_process(delta: float) -> void:
@@ -71,10 +149,9 @@ func _physics_process(delta: float) -> void:
 
 func step_perimeter_check(delta: float, player: PlayerController) -> void:
 	var p := player.global_position
-	var dist_from_center: float = Vector2(p.x, p.z).length() if use_radial_boundary else maxf(absf(p.x), absf(p.z))
 
 	# Backup safety catch if physics ever somehow pushed below seabed
-	if p.y < water_surface_y - 12.0:
+	if p.y < water_surface_y - 24.0:
 		var safe_r := land_extent - 6.0
 		player.global_position = Vector3(clampf(p.x, -safe_r, safe_r), water_surface_y + 2.5, clampf(p.z, -safe_r, safe_r))
 		player.velocity = Vector3.ZERO
@@ -89,20 +166,32 @@ func step_perimeter_check(delta: float, player: PlayerController) -> void:
 			player.terminate_contract_desertion()
 		return
 
-	if dist_from_center > land_extent:
+	var entered_deep_perimeter: bool = false
+	var breached_hard_limit: bool = false
+	if use_archipelago_bathymetry:
+		var seabed_h := PelagusIslandBuilder.sample_height(p.x, p.z)
+		var out_of_grid := maxf(absf(p.x), absf(p.z)) > land_extent
+		entered_deep_perimeter = (seabed_h < -3.6) or out_of_grid
+		breached_hard_limit = (seabed_h < -14.5) or (maxf(absf(p.x), absf(p.z)) > hard_desertion_extent)
+	else:
+		var dist_from_center: float = Vector2(p.x, p.z).length() if use_radial_boundary else maxf(absf(p.x), absf(p.z))
+		entered_deep_perimeter = dist_from_center > land_extent
+		breached_hard_limit = dist_from_center > hard_desertion_extent
+
+	if entered_deep_perimeter:
 		player.in_deep_water = true
 		if not in_warning_zone:
 			in_warning_zone = true
 			warning_countdown_sec = WARNING_DURATION_SEC
 			EventBus.radio_voice_line.emit(
 				"VOICE",
-				"WARNING: You are entering deep containment waters! Return to Pelagus Island immediately or your contract will be terminated!",
+				"WARNING: You are entering deep containment waters! Return to Pelagus Archipelago immediately or your contract will be terminated!",
 				6.0
 			)
 		warning_countdown_sec = maxf(0.0, warning_countdown_sec - delta)
 		EventBus.perimeter_warning_changed.emit(true, warning_countdown_sec, false)
 
-		if dist_from_center > hard_desertion_extent or warning_countdown_sec <= 0.0:
+		if breached_hard_limit or warning_countdown_sec <= 0.0:
 			_dispatch_termination_chopper(p)
 	else:
 		player.in_deep_water = false
@@ -125,7 +214,6 @@ func _dispatch_termination_chopper(target_pos: Vector3) -> void:
 	)
 	AudioDirector.play_cue("supply_pod_boom", target_pos + Vector3(0, 14, 0), 1.0)
 
-	# Spawn visible greybox Aethelgard Security Helicopter overhead with searchlight
 	_chopper_node = Node3D.new()
 	_chopper_node.name = "TerminationChopper"
 	var body_mesh := MeshInstance3D.new()

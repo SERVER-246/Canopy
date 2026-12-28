@@ -336,6 +336,7 @@ func _physics_process(delta: float) -> void:
 				get_node("/root/AudioDirector").play_cue("player_heartbeat", global_position, 0.22)
 
 	_handle_movement(delta)
+	_step_volcanic_lava_hazard(delta)
 	_step_dragged_corpse(delta)
 	_handle_combat_and_optics(delta)
 	trauma.step_trauma(delta, global_position, GameState.is_resting and GameState.camp_perimeter_calm)
@@ -1376,6 +1377,28 @@ func terminate_contract_desertion() -> void:
 	_on_player_died(true)
 
 
+var _lava_sizzle_timer: float = 0.0
+
+func _step_volcanic_lava_hazard(delta: float) -> void:
+	if trauma.is_dead or not is_inside_tree() or not (get_tree().current_scene is PelagusIslandBuilder):
+		return
+	var lava_val := PelagusIslandBuilder.get_lava_intensity_at(global_position.x, global_position.z)
+	if lava_val < 0.56:
+		return
+	var trench_y := PelagusIslandBuilder.sample_height(global_position.x, global_position.z)
+	# Elevated columnar basalt bridges sit >0.65m above the recessed molten trench — safe to cross!
+	if global_position.y > trench_y + 0.58:
+		return
+	var dmg := 22.0 * lava_val * delta
+	trauma.apply_damage(dmg, "burn")
+	_lava_sizzle_timer -= delta
+	if _lava_sizzle_timer <= 0.0:
+		_lava_sizzle_timer = 0.65
+		EventBus.player_damaged.emit(12.0, "lava_burn", global_position)
+		if has_node("/root/AudioDirector"):
+			get_node("/root/AudioDirector").play_cue("wp_ignite", global_position, 0.42)
+
+
 func _find_nearby_pan_dragger(max_dist: float) -> PrimateAgent:
 	for node: Node in get_tree().get_nodes_in_group("primates"):
 		if node is PrimateAgent and node.state != PrimateAgent.AIState.DEAD:
@@ -1416,7 +1439,7 @@ func _on_player_died(force_final_failure: bool = false) -> void:
 					for ang_i: int in range(12):
 						var ang := (float(ang_i) / 12.0) * TAU
 						var cand := Vector3(global_position.x + cos(ang) * r_step, 0.0, global_position.z + sin(ang) * r_step)
-						if PelagusIslandBuilder.get_water_depth_at(cand.x, cand.z) < 0.45 and Vector2(cand.x, cand.z).length() <= 450.0:
+						if PelagusIslandBuilder.get_water_depth_at(cand.x, cand.z) < 0.45 and PelagusIslandBuilder.get_lava_intensity_at(cand.x, cand.z) < 0.35 and Vector2(cand.x, cand.z).length() <= 1380.0:
 							cand.y = PelagusIslandBuilder.sample_height(cand.x, cand.z) + 0.1
 							pack_pos = cand
 							snapped = true

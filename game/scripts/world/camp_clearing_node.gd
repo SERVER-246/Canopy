@@ -4,6 +4,7 @@ extends StaticBody3D
 ## Designated Flat Biome Clearing Node on the Seamless Open-World Pelagus Island.
 ## Implements Locked Decision A2: Pack up & relocate ONE active Forward Camp to any Clearing Node!
 
+@export_range(1, 7) var clearing_index: int = 1
 @export_range(1, 5) var clearing_sector: int = 1
 @export var clearing_name: String = "Coastal Bamboo Beachhead"
 
@@ -86,5 +87,5 @@ func interact(player: Node) -> bool:
 
 func get_interact_prompt() -> String:
 	if is_active_camp:
-		return "Active Forward Camp: %s (Sector %d)" % [clearing_name, clearing_sector]
-	return "[E] Pack Up & Relocate Forward Camp to %s (Sector %d)" % [clearing_name, clearing_sector]
+		return "Active Forward Camp [C%d]: %s (Sector %d)" % [clearing_index, clearing_name, clearing_sector]
+	return "[E] Pack Up & Relocate Forward Camp to [C%d] %s (Sector %d)" % [clearing_index, clearing_name, clearing_sector]

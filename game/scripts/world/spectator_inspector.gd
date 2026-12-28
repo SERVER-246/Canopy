@@ -12,7 +12,7 @@ extends Node3D
 
 const DEV_FULL_INSPECTOR: bool = true
 const MIN_FLY_SPEED: float = 10.0
-const MAX_FLY_SPEED: float = 260.0
+const MAX_FLY_SPEED: float = 420.0
 
 var is_active: bool = false
 var fly_speed: float = 48.0
@@ -42,7 +42,7 @@ func _ready() -> void:
 	fly_cam = Camera3D.new()
 	fly_cam.name = "SpectatorCamera3D"
 	fly_cam.fov = 78.0
-	fly_cam.far = 2400.0
+	fly_cam.far = 11000.0
 	fly_cam.current = false
 	add_child(fly_cam)
 

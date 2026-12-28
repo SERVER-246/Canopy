@@ -1,12 +1,17 @@
 shader_type spatial;
 render_mode cull_back, depth_draw_opaque;
 
-// Full-Island 1.2 km x 1.2 km Tactile Stylized-PBR 5-Biome Terrain & Wet-Mud Trail Network Shader
-// - Uses real scanned 1K CC0 Poly Haven PBR maps (mud, forest leaf-litter, basalt/limestone rock)
-// - Organic ~35m FBM-warped biome transition bands across all 5 island sectors (Immersion #6)
-// - Carved wet-mud footpath network linking Clearings [C1]-[C5] & major landmarks (roughness 0.14-0.28 wet vs 0.86 dry)
-// - Sporadic jittered Voronoi raindrop puddle rings + swaying dappled canopy leaf-shadows
-// - Strict #101417 shadow floor (60/30/10 rule) + Act III cold-indigo Thermal mode
+// Pelagus 2.0 — 3.0 km x 3.0 km Asymmetric Volcanic Archipelago Tactile Stylized-PBR Terrain Shader
+// - Driven by `pelagus_geology_data.png` (RG=16-bit height, B=lava_hazard_mask, A=inland_water_mask)
+//   and `pelagus_biome_splat.png` (R=coral_sand, G=rainforest_humus, B=cliff_rock, A=wet_mud_trail)
+// - Rich dark Crysis rainforest humus (#161B12-#212E1A — zero chalky bleached grey soil!)
+// - Warm golden-ivory coral sand beaches + glossy dark wet tide-swash band near y=0m
+// - Triplanar basalt/karst cliff rock on steep ravines, sea-cliffs, waterfall walls & volcano slopes
+// - Glowing incandescent magma fissures along `lava_hazard_mask` in Sector 5!
+
+uniform sampler2D geology_data_tex : filter_linear, repeat_disable;
+uniform sampler2D biome_splat_tex : filter_linear, repeat_disable;
+uniform float island_half_extent = 1500.0;
 
 uniform sampler2D mud_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D mud_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -22,7 +27,7 @@ uniform sampler2D rock_orm_tex : filter_linear_mipmap_anisotropic, repeat_enable
 
 uniform float weather_wetness : hint_range(0.0, 1.0) = 0.22;
 uniform vec3 sun_dir_world = vec3(0.35, -0.74, 0.57);
-uniform float dapple_strength : hint_range(0.0, 1.0) = 0.42;
+uniform float dapple_strength : hint_range(0.0, 1.0) = 0.44;
 uniform float thermal_mode : hint_range(0.0, 1.0) = 0.0;
 uniform float marsh_water_y = 2.75;
 
@@ -63,52 +68,6 @@ float fbm2(vec2 p) {
 	return v;
 }
 
-float sd_segment(vec2 p, vec2 a, vec2 b) {
-	vec2 pa = p - a;
-	vec2 ba = b - a;
-	float h = clamp(dot(pa, ba) / max(dot(ba, ba), 0.001), 0.0, 1.0);
-	return length(pa - ba * h);
-}
-
-// Island-wide meandering wet-mud footpath network connecting [C1]-[C5] & key landmarks!
-float island_footpath_distance(vec2 xz) {
-	vec2 warp = vec2(
-		sin(xz.y * 0.042 + cos(xz.x * 0.028)) * 6.5,
-		cos(xz.x * 0.039 - sin(xz.y * 0.031)) * 6.5
-	);
-	vec2 p = xz + warp;
-
-	vec2 c1 = vec2(0.0, 395.0);
-	vec2 shack = vec2(42.0, 330.0);
-	vec2 fork_s = vec2(-8.0, 195.0);
-	vec2 c2 = vec2(-150.0, 135.0);
-	vec2 tower = vec2(-236.0, 58.0);
-	vec2 c3 = vec2(145.0, -5.0);
-	vec2 cave_s3 = vec2(204.0, -52.0);
-	vec2 c4 = vec2(-65.0, -210.0);
-	vec2 bridge_s = vec2(-30.0, -242.0);
-	vec2 bridge_n = vec2(-30.0, -286.0);
-	vec2 c5 = vec2(0.0, -345.0);
-	vec2 sanct = vec2(0.0, -468.0);
-	vec2 east_lz = vec2(102.0, -405.0);
-
-	float d = sd_segment(p, c1, shack);
-	d = min(d, sd_segment(p, c1, fork_s));
-	d = min(d, sd_segment(p, shack, fork_s));
-	d = min(d, sd_segment(p, fork_s, c2));
-	d = min(d, sd_segment(p, c2, tower));
-	d = min(d, sd_segment(p, fork_s, c3));
-	d = min(d, sd_segment(p, c3, cave_s3));
-	d = min(d, sd_segment(p, c2, c4));
-	d = min(d, sd_segment(p, c3, c4));
-	d = min(d, sd_segment(p, c4, bridge_s));
-	d = min(d, sd_segment(p, bridge_n, c5));
-	d = min(d, sd_segment(p, c5, sanct));
-	d = min(d, sd_segment(p, c5, east_lz));
-	return d;
-}
-
-// Sparse jittered Voronoi puddle raindrop ring perturbation (zero square seams!)
 vec2 puddle_voronoi_drip(vec2 world_xz, float time_val) {
 	vec2 p = world_xz * 2.35;
 	vec2 base_cell = floor(p);
@@ -139,116 +98,132 @@ void vertex() {
 }
 
 void fragment() {
+	vec2 island_uv = clamp((v_world_pos.xz + vec2(island_half_extent)) / (2.0 * island_half_extent), vec2(0.001), vec2(0.999));
+	vec4 geol = texture(geology_data_tex, island_uv);
+	vec4 splat = texture(biome_splat_tex, island_uv);
+	float lava_hazard = geol.b;
+	float inland_water = geol.a;
+
 	if (thermal_mode > 0.5) {
-		float contour = fbm2(v_world_pos.xz * 0.18);
-		ALBEDO = mix(vec3(0.030, 0.056, 0.132), vec3(0.068, 0.120, 0.228), contour);
+		float contour = fbm2(v_world_pos.xz * 0.16);
+		vec3 cold_terrain = mix(vec3(0.028, 0.054, 0.128), vec3(0.066, 0.118, 0.224), contour);
+		ALBEDO = mix(cold_terrain, vec3(1.0, 0.85, 0.42), smoothstep(0.22, 0.75, lava_hazard));
+		EMISSION = vec3(1.0, 0.68, 0.22) * smoothstep(0.32, 0.85, lava_hazard) * 1.4;
 		ROUGHNESS = 0.92;
 		METALLIC = 0.0;
 	} else {
-		float n_macro = fbm2(v_world_pos.xz * 0.055);
-		float n_detail = fbm2(v_world_pos.xz * 0.26);
-		float border_warp = (n_macro - 0.5) * 38.0;
+		float n_macro = fbm2(v_world_pos.xz * 0.045);
+		float n_detail = fbm2(v_world_pos.xz * 0.28);
 
-		// Dual-scale anti-tiling UVs across 1.2 km
-		vec2 uv_a = v_world_pos.xz * 0.42;
-		vec2 uv_b = vec2(v_world_pos.x * 0.16 - v_world_pos.z * 0.12, v_world_pos.x * 0.12 + v_world_pos.z * 0.16);
+		// Dual-scale anti-tiling UVs across 3.0 km
+		vec2 uv_a = v_world_pos.xz * 0.40;
+		vec2 uv_b = vec2(v_world_pos.x * 0.14 - v_world_pos.z * 0.11, v_world_pos.x * 0.11 + v_world_pos.z * 0.14);
 
-		vec3 mud_raw = mix(texture(mud_albedo_tex, uv_a).rgb, texture(mud_albedo_tex, uv_b).rgb, 0.38);
-		vec3 mud_nrm = normalize(mix(texture(mud_normal_tex, uv_a).rgb, texture(mud_normal_tex, uv_b).rgb, 0.38) * 2.0 - 1.0);
+		vec3 mud_raw = mix(texture(mud_albedo_tex, uv_a).rgb, texture(mud_albedo_tex, uv_b).rgb, 0.40);
+		vec3 mud_nrm = normalize(mix(texture(mud_normal_tex, uv_a).rgb, texture(mud_normal_tex, uv_b).rgb, 0.40) * 2.0 - 1.0);
 		vec3 mud_orm = texture(mud_orm_tex, uv_a).rgb;
 
-		vec3 lit_raw = mix(texture(litter_albedo_tex, uv_a * 0.88).rgb, texture(litter_albedo_tex, uv_b * 1.05).rgb, 0.42);
-		vec3 lit_nrm = normalize(texture(litter_normal_tex, uv_a * 0.88).rgb * 2.0 - 1.0);
-		vec3 lit_orm = texture(litter_orm_tex, uv_a * 0.88).rgb;
+		vec3 lit_raw = mix(texture(litter_albedo_tex, uv_a * 0.86).rgb, texture(litter_albedo_tex, uv_b * 1.02).rgb, 0.44);
+		vec3 lit_nrm = normalize(texture(litter_normal_tex, uv_a * 0.86).rgb * 2.0 - 1.0);
+		vec3 lit_orm = texture(litter_orm_tex, uv_a * 0.86).rgb;
 
-		vec3 rck_raw = mix(texture(rock_albedo_tex, uv_a * 0.50).rgb, texture(rock_albedo_tex, uv_b * 0.44).rgb, 0.40);
-		vec3 rck_nrm = normalize(texture(rock_normal_tex, uv_a * 0.50).rgb * 2.0 - 1.0);
-		vec3 rck_orm = texture(rock_orm_tex, uv_a * 0.50).rgb;
+		// Triplanar cliff rock sampling so steep 45m sea-cliffs, canyons & volcano cone never stretch UVs!
+		vec3 tri_w = pow(abs(v_world_normal), vec3(4.0));
+		tri_w /= max(tri_w.x + tri_w.y + tri_w.z, 0.0001);
+		vec3 rck_raw = texture(rock_albedo_tex, v_world_pos.zy * 0.20).rgb * tri_w.x
+			+ mix(texture(rock_albedo_tex, uv_a * 0.48).rgb, texture(rock_albedo_tex, uv_b * 0.40).rgb, 0.42) * tri_w.y
+			+ texture(rock_albedo_tex, v_world_pos.xy * 0.20).rgb * tri_w.z;
+		vec3 rck_nrm = normalize(texture(rock_normal_tex, uv_a * 0.48).rgb * 2.0 - 1.0);
+		vec3 rck_orm = texture(rock_orm_tex, uv_a * 0.48).rgb;
 
-		// Organic ~35m FBM-warped 5-Biome Blend Weights (Immersion #6)
+		// Biome region modulation across 3.0 km
+		float border_warp = (n_macro - 0.5) * 44.0;
 		float z_w = v_world_pos.z + border_warp;
 		float x_w = v_world_pos.x + border_warp * 0.85;
+		float w_volc = 1.0 - smoothstep(-355.0, -295.0, z_w);
+		float w_high = (1.0 - smoothstep(-165.0, -105.0, z_w)) * (1.0 - w_volc);
+		float w_marsh = (1.0 - smoothstep(-85.0, -35.0, x_w)) * (1.0 - smoothstep(195.0, 255.0, z_w)) * (1.0 - w_volc - w_high);
 
-		float w_s5 = 1.0 - smoothstep(-328.0, -292.0, z_w);
-		float w_s4 = (1.0 - smoothstep(-153.0, -117.0, z_w)) * (1.0 - w_s5);
-		float rem_low = max(0.0, 1.0 - w_s5 - w_s4);
-		float marsh_zone = (1.0 - smoothstep(-73.0, -37.0, x_w)) * (1.0 - smoothstep(202.0, 238.0, z_w));
-		float w_s2 = rem_low * marsh_zone;
-		float rem_east = rem_low * (1.0 - marsh_zone);
-		float w_s3 = rem_east * (1.0 - smoothstep(152.0, 188.0, z_w));
-		float w_s1 = max(0.0, rem_east - w_s3);
+		// Lush Crysis Humid Tropical Rainforest Floor & Emerald Moss Carpet (ZERO cold grey asphalt!)
+		vec3 dark_humus = lit_raw * vec3(0.38, 0.52, 0.26);
+		vec3 emerald_moss = mix(lit_raw * vec3(0.30, 0.64, 0.24), vec3(0.14, 0.34, 0.11), 0.38);
+		vec3 forest_floor = mix(dark_humus, emerald_moss, smoothstep(0.24, 0.68, n_detail + splat.g * 0.25 + w_marsh * 0.18));
+		forest_floor = mix(forest_floor, mix(rck_raw * vec3(0.36, 0.42, 0.36), emerald_moss, smoothstep(0.32, 0.70, n_detail)), w_high * 0.55);
 
-		// Per-biome 60/30/10 grounded ground palettes
-		vec3 s1_ground = lit_raw * vec3(0.56, 0.66, 0.46); // Sun-dappled bamboo olive humus
-		vec3 s2_ground = mix(mud_raw * vec3(0.46, 0.48, 0.40), lit_raw * vec3(0.38, 0.56, 0.36), smoothstep(0.38, 0.72, n_detail)); // Peat mud & emerald moss
-		vec3 s3_ground = lit_raw * vec3(0.40, 0.52, 0.36); // Deep jungle shadowed mossy humus
-		vec3 s4_ground = mix(rck_raw * vec3(0.48, 0.52, 0.54), lit_raw * vec3(0.44, 0.54, 0.40), smoothstep(0.45, 0.76, n_detail)); // Damp highland slate & moss
-		vec3 s5_ground = mix(rck_raw * vec3(0.28, 0.28, 0.31), mud_raw * vec3(0.24, 0.23, 0.25), n_detail); // Volcanic basalt & charcoal ash
+		// Volcanic obsidian ash, pyroclastic black basalt & warm sulfur crust strictly on high cone & inner caldera!
+		float high_volc = clamp(max(1.0 - smoothstep(130.0, 215.0, length(v_world_pos.xz - vec2(0.0, -430.0))), smoothstep(88.0, 132.0, v_world_pos.y) * w_volc), 0.0, 1.0);
+		vec3 volc_ash = mix(rck_raw * vec3(0.105, 0.102, 0.115), mud_raw * vec3(0.088, 0.084, 0.094), n_detail);
+		float sulfur = high_volc * smoothstep(0.68, 0.90, n_detail) * (1.0 - smoothstep(30.0, 95.0, length(v_world_pos.xz - vec2(0.0, -430.0))));
+		volc_ash = mix(volc_ash, vec3(0.32, 0.26, 0.12), sulfur * 0.42);
 
-		// Subtle warm sulfur mineral crust rings near Caldera inner basin (0, -430)
-		float caldera_d = length(v_world_pos.xz - vec2(0.0, -430.0));
-		float sulfur_seam = w_s5 * (1.0 - smoothstep(24.0, 68.0, caldera_d)) * smoothstep(0.66, 0.86, n_detail);
-		s5_ground = mix(s5_ground, vec3(0.42, 0.35, 0.19), sulfur_seam * 0.45);
+		vec3 col = mix(forest_floor, volc_ash, high_volc);
+		vec3 nrm = mix(lit_nrm, rck_nrm, high_volc);
+		vec3 orm = mix(lit_orm, rck_orm, high_volc);
 
-		vec3 biome_col = s1_ground * w_s1 + s2_ground * w_s2 + s3_ground * w_s3 + s4_ground * w_s4 + s5_ground * w_s5;
-		vec3 biome_nrm = normalize(lit_nrm * (w_s1 + w_s3) + mud_nrm * w_s2 + rck_nrm * (w_s4 + w_s5 + 0.001));
-		vec3 biome_orm = lit_orm * (w_s1 + w_s3) + mud_orm * w_s2 + rck_orm * (w_s4 + w_s5);
+		// Warm Tropical Coral Beach Sand
+		float low_beach = (1.0 - smoothstep(1.2, 4.4, v_world_pos.y)) * smoothstep(-0.8, 0.6, v_world_pos.y) * smoothstep(0.75, 0.94, v_world_normal.y);
+		float sand_mask = clamp(max(splat.r, low_beach * 0.85) * (1.0 - inland_water * 0.85) * (1.0 - high_volc * 0.75), 0.0, 1.0);
+		vec3 coral_sand = mix(mud_raw * vec3(0.86, 0.77, 0.55), vec3(0.74, 0.67, 0.48), 0.40);
+		col = mix(col, coral_sand, sand_mask);
+		nrm = normalize(mix(nrm, mud_nrm, sand_mask));
+		orm = mix(orm, mud_orm, sand_mask);
 
-		// Coastal sand shoreline belt (outer island rim < 2.6m elevation)
-		float radial_r = length(v_world_pos.xz);
-		float beach_mask = smoothstep(412.0, 448.0, radial_r) * (1.0 - smoothstep(1.6, 3.1, v_world_pos.y));
-		vec3 sand_col = mud_raw * vec3(0.84, 0.77, 0.58);
-		biome_col = mix(biome_col, sand_col, beach_mask);
+		// Steep Geological Cliff Rock Exposure strictly on genuine vertical escarpments (>50 deg slope, NOT rolling hills!)
+		float slope_rock = 1.0 - smoothstep(0.44, 0.68, clamp(v_world_normal.y, 0.0, 1.0));
+		float strata = 0.85 + 0.24 * noise2(vec2((v_world_pos.y + n_macro * 4.0) * 0.55, n_macro * 2.0));
+		vec3 cliff_col = rck_raw * mix(vec3(0.38, 0.42, 0.39), vec3(0.11, 0.11, 0.13), high_volc) * strata;
+		col = mix(col, cliff_col, slope_rock);
+		nrm = normalize(mix(nrm, rck_nrm, slope_rock));
+		orm = mix(orm, rck_orm, slope_rock);
 
-		// Triplanar / slope rock exposure on ravines, cave cliffs & caldera rims
-		float slope_rock = 1.0 - smoothstep(0.66, 0.89, clamp(v_world_normal.y, 0.0, 1.0));
-		vec3 cliff_tint = mix(vec3(0.50, 0.53, 0.52), vec3(0.26, 0.27, 0.30), w_s5);
-		biome_col = mix(biome_col, rck_raw * cliff_tint, slope_rock);
-		biome_nrm = normalize(mix(biome_nrm, rck_nrm, slope_rock));
-		biome_orm = mix(biome_orm, rck_orm, slope_rock);
+		// Carved Wet-Mud Footpath Network & River/Marsh Banks (`splat.a`)
+		float trail_mask = clamp((splat.a + (n_detail - 0.5) * 0.22 * step(0.12, splat.a)) * (1.0 - slope_rock * 0.85) * (1.0 - sand_mask * 0.75), 0.0, 1.0);
+		vec3 mud_col = mud_raw * mix(vec3(0.36, 0.30, 0.23), vec3(0.22, 0.20, 0.21), w_volc);
+		col = mix(col, mud_col, trail_mask);
+		nrm = normalize(mix(nrm, mud_nrm, trail_mask));
+		orm = mix(orm, mud_orm, trail_mask);
 
-		// Carved wet-mud footpath network &clearing wear rings
-		float d_path = island_footpath_distance(v_world_pos.xz);
-		float trail_mask = (1.0 - smoothstep(1.25, 3.15, d_path + (n_detail - 0.5) * 1.15)) * (1.0 - slope_rock * 0.85) * (1.0 - beach_mask);
-		vec3 trail_mud_col = mud_raw * mix(vec3(0.55, 0.48, 0.40), vec3(0.32, 0.30, 0.31), w_s5);
+		// Tidal shoreline swash wetness, river/marsh bank soak, and boot-rut puddles
+		float tide_soak = (1.0 - smoothstep(-0.3, 0.95, v_world_pos.y)) * smoothstep(-3.0, -0.1, v_world_pos.y);
+		float river_soak = inland_water * 0.90;
+		float rut = smoothstep(0.48, 0.78, noise2(v_world_pos.xz * 1.85)) * trail_mask;
+		float rain_pools = weather_wetness * 0.42 * smoothstep(0.54, 0.80, n_detail) * (1.0 - slope_rock);
+		float puddle_mask = clamp(max(max(tide_soak * 0.92, river_soak), rut * (0.45 + 0.55 * weather_wetness)) + rain_pools, 0.0, 1.0);
 
-		// Boot-rut & marsh-shoreline standing puddles
-		float in_marsh_box = (1.0 - smoothstep(95.0, 118.0, abs(v_world_pos.x + 225.0))) * (1.0 - smoothstep(95.0, 118.0, abs(v_world_pos.z - 75.0)));
-		float marsh_soak = in_marsh_box * (1.0 - smoothstep(marsh_water_y - 0.10, marsh_water_y + 0.65, v_world_pos.y));
-		float sea_soak = smoothstep(430.0, 455.0, radial_r) * (1.0 - smoothstep(-0.05, 0.65, v_world_pos.y));
-		float rut = smoothstep(0.50, 0.78, noise2(v_world_pos.xz * 1.85)) * trail_mask;
-		float rain_pools = weather_wetness * 0.44 * smoothstep(0.54, 0.80, n_detail) * (1.0 - slope_rock);
-		float puddle_mask = clamp(max(max(marsh_soak * 0.90, sea_soak * 0.85), rut * (0.42 + 0.58 * weather_wetness)) + rain_pools, 0.0, 1.0);
-
-		vec3 col = mix(biome_col, trail_mud_col, trail_mask);
-		col *= mix(1.0, 0.58, puddle_mask * 0.72 + weather_wetness * 0.24);
-
-		vec3 t_nrm = normalize(mix(biome_nrm, mud_nrm, trail_mask));
-		t_nrm = mix(t_nrm, vec3(0.0, 0.0, 1.0), puddle_mask * 0.84);
+		col *= mix(1.0, 0.56, puddle_mask * 0.74 + weather_wetness * 0.22);
+		vec3 t_nrm = mix(nrm, vec3(0.0, 0.0, 1.0), puddle_mask * 0.82);
 		if (weather_wetness > 0.22 && puddle_mask > 0.32) {
 			vec2 p_drip = puddle_voronoi_drip(v_world_pos.xz, TIME * 1.25) * smoothstep(0.22, 0.95, weather_wetness) * puddle_mask * 0.28;
 			t_nrm = normalize(t_nrm + vec3(p_drip.x, p_drip.y, 0.0));
 		}
 
-		vec3 orm = mix(biome_orm, mud_orm, trail_mask);
+		// Sector 5 Sharp Multi-Octave Ridged Incandescent Magma Fissures (strictly on flat caldera floor, zero blocky squares or wall smears!)
+		float flat_floor = smoothstep(0.80, 0.94, v_world_normal.y);
+		float r1 = 1.0 - abs(noise2(v_world_pos.xz * 0.52 + vec2(n_detail * 1.4)) * 2.0 - 1.0);
+		float r2 = 1.0 - abs(noise2(v_world_pos.xz * 1.65 - vec2(n_macro * 2.1)) * 2.0 - 1.0);
+		float vein = pow(r1 * 0.65 + r2 * 0.35, 3.2);
+		float magma_crack = flat_floor * smoothstep(0.22, 0.62, lava_hazard) * smoothstep(0.42, 0.82, vein + lava_hazard * 0.25);
+		col = mix(col, vec3(0.068, 0.065, 0.072), smoothstep(0.10, 0.50, lava_hazard) * flat_floor * 0.85);
+		vec3 crack_glow = mix(vec3(0.95, 0.20, 0.02), vec3(1.0, 0.72, 0.16), magma_crack) * magma_crack * 1.85;
 
-		// Swaying dappled leaf-filtered sunlight projection (fades out on exposed beaches & barren S5 caldera)
-		float canopy_cover = clamp(1.0 - w_s5 * 0.82 - beach_mask * 0.95, 0.0, 1.0);
+		// Swaying dappled canopy leaf-shadow projection across forested ground
+		float canopy_cover = clamp((1.0 - w_volc * 0.90) * (1.0 - sand_mask * 0.92) * (1.0 - inland_water * 0.65), 0.0, 1.0);
 		vec2 sun_offset = sun_dir_world.xz / max(abs(sun_dir_world.y), 0.25);
-		vec2 canopy_uv = (v_world_pos.xz - sun_offset * 11.0) * 0.30;
+		vec2 canopy_uv = (v_world_pos.xz - sun_offset * 11.0) * 0.28;
 		vec2 sway = vec2(sin(TIME * 0.82 + v_world_pos.z * 0.13), cos(TIME * 0.68 + v_world_pos.x * 0.12)) * 0.28;
-		float leaf_gaps = smoothstep(0.38, 0.66, fbm2(canopy_uv + sway));
-		float dapple = mix(1.0, mix(0.56, 1.26, leaf_gaps), dapple_strength * canopy_cover);
+		float leaf_gaps = smoothstep(0.36, 0.68, fbm2(canopy_uv + sway));
+		float dapple = mix(1.0, mix(0.54, 1.24, leaf_gaps), dapple_strength * canopy_cover);
 
-		// Enforce strict #101417 shadow albedo floor (never crushed pitch-black ground!)
-		ALBEDO = max(col * dapple, vec3(0.063, 0.078, 0.090));
-		AO = mix(1.0, orm.r, 0.86);
-		AO_LIGHT_AFFECT = 0.62;
-		ROUGHNESS = clamp(mix(orm.g * 0.96, 0.12, puddle_mask) - weather_wetness * 0.20, 0.10, 0.95);
-		SPECULAR = mix(0.42, 0.86, puddle_mask);
+		// Strict #101512 shadow floor in LINEAR shader color space (sRGB ~0.07 -> linear ~0.006, zero pale sage wash!)
+		ALBEDO = max(col * dapple, vec3(0.0055, 0.0082, 0.0062));
+		EMISSION = crack_glow;
+		AO = mix(1.0, orm.r, 0.88);
+		AO_LIGHT_AFFECT = 0.65;
+		ROUGHNESS = clamp(mix(orm.g * 0.95, 0.12, puddle_mask) - weather_wetness * 0.20, 0.10, 0.95);
+		SPECULAR = mix(0.40, 0.88, puddle_mask);
 		METALLIC = 0.0;
 
-		vec3 world_perturbed = normalize(v_world_normal + vec3(t_nrm.x, 0.0, t_nrm.y) * 0.76);
+		vec3 world_perturbed = normalize(v_world_normal + vec3(t_nrm.x, 0.0, t_nrm.y) * 0.75);
 		NORMAL = normalize((VIEW_MATRIX * vec4(world_perturbed, 0.0)).xyz);
 	}
 }

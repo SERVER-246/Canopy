@@ -209,7 +209,7 @@ func on_new_mercenary_respawn(camp_pos: Vector3, death_pos: Vector3, keep_siege_
 								var ang := base_ang + (float(step_i) / 16.0) * TAU
 								var cx := camp_pos.x + cos(ang) * ring_r
 								var cz := camp_pos.z + sin(ang) * ring_r
-								if Vector2(cx, cz).length() > 415.0:
+								if Vector2(cx, cz).length() > 1380.0:
 									continue
 								if get_tree().current_scene is PelagusIslandBuilder:
 									if PelagusIslandBuilder.get_water_depth_at(cx, cz) < 0.45:
@@ -224,8 +224,8 @@ func on_new_mercenary_respawn(camp_pos: Vector3, death_pos: Vector3, keep_siege_
 								break
 						if not found_dry:
 							var flat_c := Vector2(reloc_pos.x, reloc_pos.z)
-							if flat_c.length() > 415.0:
-								flat_c = flat_c.normalized() * 415.0
+							if flat_c.length() > 1380.0:
+								flat_c = flat_c.normalized() * 1380.0
 							reloc_pos.x = flat_c.x
 							reloc_pos.z = flat_c.y
 							if get_tree().current_scene is PelagusIslandBuilder:

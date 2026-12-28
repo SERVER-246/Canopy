@@ -298,7 +298,9 @@ func _spawn_one_jungle_clump(player_pos: Vector3, high_heat: bool) -> int:
 		var ang := _rng.randf() * TAU
 		var dist := _rng.randf_range(SPAWN_MIN_RADIUS_M, SPAWN_MAX_RADIUS_M)
 		var cand := Vector3(player_pos.x + cos(ang) * dist, 0.0, player_pos.z + sin(ang) * dist)
-		if Vector2(cand.x, cand.z).length() > 468.0:
+		if Vector2(cand.x, cand.z).length() > 1380.0:
+			continue
+		if PelagusIslandBuilder.get_lava_intensity_at(cand.x, cand.z) > 0.32:
 			continue
 		# Enforce Primary 50m Forward Camp Spawn-Exclusion Buffer (`Q1.3`) accounting for clump spread (`+7m`)!
 		if camp_ref != null and Vector2(cand.x - camp_ref.global_position.x, cand.z - camp_ref.global_position.z).length() < CAMP_EXCLUSION_PRIMARY_M + 7.5:
@@ -439,8 +441,8 @@ func _spawn_clues_for_species(species_id: String) -> void:
 	for stage_i: int in range(1, 4):
 		var dist_from_lair := 78.0 - float(stage_i - 1) * 24.0 # 78m -> 54m -> 30m leading toward lair!
 		var angle := float(hash(species_id) % 360) * 0.0174 + float(stage_i) * 0.55
-		var cx := clampf(lair.x + cos(angle) * dist_from_lair, -445.0, 445.0)
-		var cz := clampf(lair.z + sin(angle) * dist_from_lair, -455.0, 425.0)
+		var cx := clampf(lair.x + cos(angle) * dist_from_lair, -1250.0, 1250.0)
+		var cz := clampf(lair.z + sin(angle) * dist_from_lair, -1250.0, 1250.0)
 		var cy := PelagusIslandBuilder.sample_height(cx, cz)
 		var clue := SectorInteractable.new()
 		clue.interactable_type = "alpha_clue_sign"
@@ -490,8 +492,8 @@ func _spawn_clues_for_species(species_id: String) -> void:
 	b_clue.clue_species_id = species_id
 	b_clue.clue_target_pos = lair
 	var b_ang := float(hash(species_id) % 360) * 0.0174 + 0.85
-	var bx := clampf(lair.x + cos(b_ang) * 46.0, -445.0, 445.0)
-	var bz := clampf(lair.z + sin(b_ang) * 46.0, -455.0, 425.0)
+	var bx := clampf(lair.x + cos(b_ang) * 46.0, -1250.0, 1250.0)
+	var bz := clampf(lair.z + sin(b_ang) * 46.0, -1250.0, 1250.0)
 	b_clue.position = Vector3(bx, PelagusIslandBuilder.sample_height(bx, bz), bz)
 	b_clue.behavior_species_id = species_id
 	b_clue.behavior_clue_note = "Observed terrain evidence of %s (%s biome): broken canopy twigs & tool/mud markings." % [

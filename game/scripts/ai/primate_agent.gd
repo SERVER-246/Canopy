@@ -1952,16 +1952,16 @@ func receive_damage(
 			flee_dir = flee_dir.normalized()
 			var flee_target := global_position + flee_dir * 52.0
 			var flat_r := Vector2(flee_target.x, flee_target.z).length()
-			if flat_r > 415.0:
-				var clamped := Vector2(flee_target.x, flee_target.z).normalized() * 415.0
+			if flat_r > 1380.0:
+				var clamped := Vector2(flee_target.x, flee_target.z).normalized() * 1380.0
 				flee_target.x = clamped.x
 				flee_target.z = clamped.y
 			if is_inside_tree() and get_tree().current_scene is PelagusIslandBuilder:
-				if PelagusIslandBuilder.get_water_depth_at(flee_target.x, flee_target.z) >= 0.45:
+				if PelagusIslandBuilder.get_water_depth_at(flee_target.x, flee_target.z) >= 0.45 or PelagusIslandBuilder.get_lava_intensity_at(flee_target.x, flee_target.z) >= 0.38:
 					flee_target = global_position - flee_dir * 38.0
 					var back_r := Vector2(flee_target.x, flee_target.z).length()
-					if back_r > 415.0:
-						var clamped_b := Vector2(flee_target.x, flee_target.z).normalized() * 415.0
+					if back_r > 1380.0:
+						var clamped_b := Vector2(flee_target.x, flee_target.z).normalized() * 1380.0
 						flee_target.x = clamped_b.x
 						flee_target.z = clamped_b.y
 				flee_target.y = PelagusIslandBuilder.sample_height(flee_target.x, flee_target.z)
@@ -2443,7 +2443,28 @@ func _move_toward_point(target: Vector3, speed: float, delta: float, include_y: 
 	# Chimps & Gorillas STOP on the bank before deep water (`>0.65m`), hurling rocks/spears instead of swimming;
 	# Bonobos & Orangutans wade confidently up to `<1.05m` marsh water!
 	if not include_y and not is_on_canopy and is_inside_tree() and get_tree().current_scene is PelagusIslandBuilder:
-		var probe := global_position + dir * 2.2
+		# Pelagus 2.0 Environmental Lava Hazard Intelligence: skirt molten lava channels or halt at rim!
+		var probe := global_position + dir * 2.4
+		if PelagusIslandBuilder.get_lava_intensity_at(probe.x, probe.z) >= 0.44:
+			var left_l := dir.rotated(Vector3.UP, deg_to_rad(68.0))
+			var right_l := dir.rotated(Vector3.UP, deg_to_rad(-68.0))
+			var p_left := global_position + left_l * 2.6
+			var p_right := global_position + right_l * 2.6
+			if PelagusIslandBuilder.get_lava_intensity_at(p_left.x, p_left.z) < 0.36:
+				dir = left_l
+				probe = p_left
+			elif PelagusIslandBuilder.get_lava_intensity_at(p_right.x, p_right.z) < 0.36:
+				dir = right_l
+				probe = p_right
+			else:
+				velocity.x = 0.0
+				velocity.z = 0.0
+				return
+		# Apply molten trench burn if physically forced/knocked into open magma (not on basalt bridge >0.65m above trench)
+		var here_lava := PelagusIslandBuilder.get_lava_intensity_at(global_position.x, global_position.z)
+		if here_lava >= 0.58 and global_position.y <= PelagusIslandBuilder.sample_height(global_position.x, global_position.z) + 0.58:
+			receive_damage(26.0 * here_lava * delta, 1.0, "lava_hazard", global_position, false)
+
 		var next_depth := PelagusIslandBuilder.get_water_depth_at(probe.x, probe.z)
 		var max_wade := 1.05 if (species_id == "bonobo" or profile.taxonomic_group == "Orangutan") else 0.60
 		if next_depth > max_wade:

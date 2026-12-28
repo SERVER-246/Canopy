@@ -346,13 +346,13 @@ func _populate_cuttable_jungle_brush() -> void:
 			z = cp.z + sin(ang) * dist
 		else:
 			var ang2: float = rng.randf() * TAU
-			var rad2: float = sqrt(rng.randf()) * 430.0
+			var rad2: float = sqrt(rng.randf()) * 1120.0
 			x = cos(ang2) * rad2
 			z = sin(ang2) * rad2
 
 		var y: float = PelagusIslandBuilder.sample_height(x, z)
 		var biome: int = PelagusIslandBuilder.get_biome_at_position(Vector3(x, y, z))
-		if y < 0.95 or Vector2(x, z).length() > 445.0 or biome == 5:
+		if y < 0.95 or Vector2(x, z).length() > 1380.0 or biome == 5 or PelagusIslandBuilder.get_lava_intensity_at(x, z) > 0.25:
 			continue
 		if biome == 2 and y < PelagusIslandBuilder.MARSH_WATER_Y + 0.05:
 			continue
@@ -536,7 +536,7 @@ func update_chunks_around(center_pos: Vector3, build_immediately: bool = true) -
 			var key := Vector2i(cx + dx, cz + dz)
 			var world_cx: float = (float(key.x) + 0.5) * CHUNK_SIZE_M
 			var world_cz: float = (float(key.y) + 0.5) * CHUNK_SIZE_M
-			if Vector2(world_cx, world_cz).length() <= 505.0:
+			if maxf(absf(world_cx), absf(world_cz)) <= 1420.0:
 				needed[key] = true
 				if not _loaded_chunks.has(key):
 					if build_immediately:
@@ -574,10 +574,14 @@ func _sample_chunk_data(chunk_key: Vector2i, build_xfs: bool) -> Dictionary:
 		if _is_excluded_pad_or_trail(x, z):
 			continue
 		var y: float = PelagusIslandBuilder.sample_height(x, z)
-		if y < 0.35 or (y < 2.0 and Vector2(x, z).length() > 435.0):
+		if y < 0.85 or PelagusIslandBuilder.get_water_depth_at(x, z) > 0.15 or PelagusIslandBuilder.get_lava_intensity_at(x, z) > 0.18:
 			continue
 		var biome: int = PelagusIslandBuilder.get_biome_at_position(Vector3(x, y, z))
-		if biome == 5 and rng.randf() < 0.88:
+		# Barren volcanic caldera & steep >45-deg cliff faces stay free of green grass tufts!
+		if biome == 5 or y > 105.0:
+			continue
+		var slope_est := absf(PelagusIslandBuilder.sample_height(x + 2.0, z) - PelagusIslandBuilder.sample_height(x - 2.0, z)) + absf(PelagusIslandBuilder.sample_height(x, z + 2.0) - PelagusIslandBuilder.sample_height(x, z - 2.0))
+		if slope_est > 3.6:
 			continue
 		if biome == 2 and y < PelagusIslandBuilder.MARSH_WATER_Y - 0.05:
 			continue

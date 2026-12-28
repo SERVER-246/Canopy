@@ -645,7 +645,7 @@ func to_dict() -> Dictionary:
 
 func from_dict(data: Dictionary) -> void:
 	current_sector = int(data.get("current_sector", 1))
-	active_camp_clearing = clampi(int(data.get("active_camp_clearing", current_sector)), 1, 5)
+	active_camp_clearing = clampi(int(data.get("active_camp_clearing", current_sector)), 1, 7)
 	current_act = int(data.get("current_act", 1))
 	credits = int(data.get("credits", 200))
 	audio_upgrade_tier = int(data.get("audio_upgrade_tier", 0))

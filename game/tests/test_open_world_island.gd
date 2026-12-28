@@ -31,13 +31,23 @@ func _test_terrain_heightmap_and_flat_clearings() -> void:
 	var caldera_y: float = PelagusIslandBuilder.sample_height(0.0, -430.0)
 	var caldera_rim_y: float = PelagusIslandBuilder.sample_height(96.0, -430.0)
 	var ocean_y: float = PelagusIslandBuilder.sample_height(550.0, 0.0)
+	var volcano_summit_y: float = PelagusIslandBuilder.sample_height(-25.0, -650.0)
+	var islet_bluff_y: float = PelagusIslandBuilder.sample_height(875.0, 605.0)
+	var sandbar_y: float = PelagusIslandBuilder.sample_height(620.0, 517.0)
+	var plunge_depth: float = PelagusIslandBuilder.get_water_depth_at(302.0, -62.0)
 
 	assert_true(coast_y > 2.0 and coast_y < 6.0, "Southern coast beachhead sits cleanly above sea level (y=%.1fm)" % coast_y)
 	assert_true(marsh_y < PelagusIslandBuilder.MARSH_WATER_Y, "Sector 2 marsh basin dips below waist-deep water surface (y=%.2fm < %.2fm)" % [marsh_y, PelagusIslandBuilder.MARSH_WATER_Y])
 	assert_true(highland_y > 28.0, "Sector 4 Highland Crags rise well above lowlands (y=%.1fm)" % highland_y)
 	assert_true(caldera_y > 45.0, "Sector 5 Volcanic Caldera basin rises high above island (y=%.1fm)" % caldera_y)
 	assert_true(caldera_rim_y > caldera_y + 10.0, "Volcanic Caldera Rim towers above inner basin (rim=%.1fm vs basin=%.1fm)" % [caldera_rim_y, caldera_y])
-	assert_true(ocean_y < 0.0, "Outer island perimeter slopes into deep ocean seabed (y=%.1fm)" % ocean_y)
+	assert_true(ocean_y < 0.0, "Eastern Waterfall Cove slopes into deep ocean seabed (y=%.1fm)" % ocean_y)
+	assert_true(volcano_summit_y > 190.0, "Mt. Pelagus Active Stratovolcano towers >190m above sea level (y=%.1fm)" % volcano_summit_y)
+	assert_true(islet_bluff_y > 9.0, "Southeast Offshore Reef Islet rises above ocean (y=%.1fm)" % islet_bluff_y)
+	assert_true(sandbar_y > -1.2 and sandbar_y < 0.2, "Southeast Sandbar Causeway is wadeable shallow reef water (y=%.2fm)" % sandbar_y)
+	assert_true(plunge_depth > 1.2, "East Karst 36m Waterfall carves a deep emerald plunge pool (depth=%.2fm)" % plunge_depth)
+	assert_true(PelagusIslandBuilder.get_lava_intensity_at(-34.0, -444.0) > 0.75, "Caldera molten crater pool exports high lava_hazard_mask (>0.75)")
+	assert_true(PelagusIslandBuilder.get_lava_intensity_at(-37.0, -398.0) < 0.35, "Columnar basalt land-bridge crossing stays safe from molten lava")
 
 	# Verify every Clearing Node has a 100% flat pad so Tent/Fences sit flush!
 	for spec: Dictionary in PelagusIslandBuilder.CLEARING_SPECS:
@@ -65,7 +75,21 @@ func _test_seamless_island_biomes_camp_relocation_and_weapons(scene_tree: SceneT
 	assert_true(island.get_node_or_null("LimestoneCaveTunnel") != null, "Sector 3 Walk-In Limestone Cave exists")
 	assert_true(island.get_node_or_null("HighlandRopeBridge") != null, "Sector 4 Suspended Rope Bridge exists")
 	assert_true(island.get_node_or_null("HeartlandSanctuaryCave") != null, "Sector 5 Heartland Sanctuary Cave exists")
-	assert_eq(island.clearing_nodes.size(), 5, "All 5 Forward Camp Clearing Nodes spawned across island")
+	assert_eq(island.clearing_nodes.size(), 7, "All 7 Pelagus 2.0 Forward Camp Clearing Nodes [C1-C7] spawned across 3.0 km archipelago")
+	assert_eq(island.survey_ziplines.size(), 5, "All 5 Overgrown Steel Survey Cable Ziplines spawned across cliffs and valleys")
+
+	# Verify wading across SE Sandbar Causeway to Offshore Reef Islet never triggers false deep-ocean desertion!
+	island.player.global_position = Vector3(620.0, PelagusIslandBuilder.sample_height(620.0, 517.0) + 0.1, 517.0)
+	island.perimeter_guard.step_perimeter_check(0.2, island.player)
+	assert_false(island.perimeter_guard.in_warning_zone, "Wading across shallow SE Sandbar Causeway to Offshore Reef Islet does not trigger desertion warning")
+
+	# Verify SurveyZipline ride & gunshot-flushed canopy bird flocks!
+	var zip0: SurveyZipline = island.survey_ziplines[0]
+	assert_true(zip0.interact(island.player) and zip0.is_riding(), "Interacting with SurveyZipline attaches contractor to catenary steel cable")
+	zip0._active_rider = null
+	island.player.global_position = island.camp.global_position + Vector3(0.0, 0.1, 0.2)
+	EventBus.audio_cue_requested.emit("rifle_shot", Vector3(-25.0, 6.0, 360.0), 0.92)
+	assert_true(island.ambient_life != null and island.ambient_life.get_flushed_flock_count() >= 1, "Unsuppressed gunfire flushes nearby canopy tropical bird flocks skyward")
 
 	# 2) Verify Dynamic Bubble Ecosystem (zero static Day-1 Alphas; all 10 species clue trails + passive cave apes coexist!)
 	assert_true(island.wildlife_director != null, "DynamicWildlifeDirector active on seamless open island")

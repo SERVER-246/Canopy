@@ -215,7 +215,7 @@ func _resolve_airdrop_landing_pos(drop_origin: Vector3, near_player_airdrop: boo
 				for ai: int in range(8):
 					var ang := (float(ai) / 8.0) * TAU
 					var cand := Vector3(landing_pos.x + cos(ang) * r_try, 0.0, landing_pos.z + sin(ang) * r_try)
-					if PelagusIslandBuilder.get_water_depth_at(cand.x, cand.z) <= 0.45 and Vector2(cand.x, cand.z).length() <= 450.0:
+					if PelagusIslandBuilder.get_water_depth_at(cand.x, cand.z) <= 0.45 and Vector2(cand.x, cand.z).length() <= 1380.0:
 						landing_pos = cand
 						snapped = true
 						break
@@ -355,7 +355,7 @@ func order_supply_pod(item_id: String, drop_origin: Vector3, near_player_airdrop
 				for ai: int in range(8):
 					var ang := (float(ai) / 8.0) * TAU
 					var cand := Vector3(landing_pos.x + cos(ang) * r_try, 0.0, landing_pos.z + sin(ang) * r_try)
-					if PelagusIslandBuilder.get_water_depth_at(cand.x, cand.z) <= 0.45 and Vector2(cand.x, cand.z).length() <= 450.0:
+					if PelagusIslandBuilder.get_water_depth_at(cand.x, cand.z) <= 0.45 and Vector2(cand.x, cand.z).length() <= 1380.0:
 						landing_pos = cand
 						snapped = true
 						break
